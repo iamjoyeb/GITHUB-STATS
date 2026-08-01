@@ -14,7 +14,7 @@ interface CacheEntry {
 
 const cache = new Map<string, CacheEntry>();
 
-export const CACHE_TTL = 25 * 60 * 1000; // 25 min (slightly under the 30 min CDN cache)
+export const CACHE_TTL = 4 * 60 * 1000; // 4 min (under the 5 min CDN cache so fresh data wins)
 
 function sweep(): void {
   if (cache.size < 500) return;

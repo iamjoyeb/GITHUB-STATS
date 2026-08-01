@@ -3,7 +3,7 @@ import { fetchUserStats } from '@/lib/github/stats';
 import { renderStatsCard } from '@/lib/svg/statsCard';
 import { renderErrorCard } from '@/lib/svg/errorCard';
 import { resolveTheme } from '@/lib/svg/themes';
-import { svgResponse } from '@/lib/response';
+import { NO_STORE, svgResponse } from '@/lib/response';
 import { cached, CACHE_TTL } from '@/lib/cache';
 
 export const dynamic = 'force-dynamic';
@@ -14,7 +14,7 @@ export async function GET(request: NextRequest) {
   const theme = resolveTheme(search.get('theme'));
 
   if (!username) {
-    return svgResponse(renderErrorCard(theme, 'Missing required parameter: username'));
+    return svgResponse(renderErrorCard(theme, 'Missing required parameter: username'), 200, NO_STORE);
   }
 
   const hide = (search.get('hide') ?? '')
@@ -31,6 +31,6 @@ export async function GET(request: NextRequest) {
     return svgResponse(renderStatsCard({ username, theme, stats, hide }));
   } catch (error) {
     console.error(`[api/stats] failed for ${username}:`, error);
-    return svgResponse(renderErrorCard(theme));
+    return svgResponse(renderErrorCard(theme), 200, NO_STORE);
   }
 }

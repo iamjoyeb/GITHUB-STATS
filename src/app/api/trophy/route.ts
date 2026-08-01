@@ -3,7 +3,7 @@ import { fetchTrophyMetrics } from '@/lib/github/trophy';
 import { renderTrophyCard } from '@/lib/svg/trophyCard';
 import { renderErrorCard } from '@/lib/svg/errorCard';
 import { resolveTheme } from '@/lib/svg/themes';
-import { svgResponse } from '@/lib/response';
+import { NO_STORE, svgResponse } from '@/lib/response';
 import { cached, CACHE_TTL } from '@/lib/cache';
 import { clamp } from '@/lib/utils';
 
@@ -15,7 +15,7 @@ export async function GET(request: NextRequest) {
   const theme = resolveTheme(search.get('theme'));
 
   if (!username) {
-    return svgResponse(renderErrorCard(theme, 'Missing required parameter: username'));
+    return svgResponse(renderErrorCard(theme, 'Missing required parameter: username'), 200, NO_STORE);
   }
 
   const columns = clamp(parseInt(search.get('column') ?? '6', 10) || 6, 1, 12);
@@ -25,6 +25,6 @@ export async function GET(request: NextRequest) {
     return svgResponse(renderTrophyCard({ username, theme, metrics, columns }));
   } catch (error) {
     console.error(`[api/trophy] failed for ${username}:`, error);
-    return svgResponse(renderErrorCard(theme));
+    return svgResponse(renderErrorCard(theme), 200, NO_STORE);
   }
 }

@@ -7,8 +7,8 @@ Next.js (App Router) backend — a drop-in replacement for third-party badge ser
 - ✅ No frontend needed — every endpoint returns `Content-Type: image/svg+xml`
 - ✅ Deployable to Vercel as serverless functions (zero config)
 - ✅ Uses the GitHub **GraphQL** API (contribution data) and **REST** API (repos / languages)
-- ✅ 30-minute cache on every response (`Cache-Control: public, max-age=1800, s-maxage=1800, stale-while-revalidate`)
-- ✅ Graceful fallback SVG (`Unable to load stats`) when the API fails or the token is invalid — never a 500
+- ✅ 5-minute cache on every response (`Cache-Control: public, max-age=300, s-maxage=300, stale-while-revalidate`)
+- ✅ Graceful fallback SVG (`Unable to load stats`) when the API fails or the token is invalid — never a 500, and errors are never cached
 - ✅ Light + dark themes (dark matches GitHub's palette: bg `#0d1117`, accent `#58a6ff`, text `#8b949e`)
 - ✅ Data fetching (`lib/github/*`) is separated from SVG rendering (`lib/svg/*`)
 
@@ -54,7 +54,7 @@ Test an endpoint: http://localhost:3000/api/stats?username=octocat&theme=dark
 ## 2. Endpoints
 
 All endpoints accept `?username=...` and `?theme=dark|light` (`github-dark` / `github_light` etc.
-also work; anything without "light" falls back to dark). Responses are cached for 30 minutes.
+also work; anything without "light" falls back to dark). Success responses are cached for 5 minutes;
 
 ### `/api/stats`
 
@@ -208,8 +208,10 @@ https://your-app.vercel.app/api/snake?username=octocat&theme=dark&speed=20
 
 ## 5. Notes & rate limits
 
-- Every response is cached for 30 minutes (`s-maxage=1800`), which keeps GitHub API usage low:
-  at most ~2 requests per user per 30 min (or 1 fan-out of repo-language calls for `/api/top-langs`).
+- Every success response is cached for 5 minutes (`s-maxage=300`), which keeps GitHub API usage low:
+  at most ~12 requests per user per hour (or 1 fan-out of repo-language calls for `/api/top-langs`).
+- Error/fallback responses use `Cache-Control: no-store`, so a transient GitHub API failure
+  (e.g. rate limit) never pins an error card on the CDN/browser for long.
 - Remaining rate limit is logged per request (`x-ratelimit-remaining`) in the function logs —
   useful for debugging on Vercel (Runtime Logs).
 - Contribution days are UTC (GitHub's calendar convention), so "today" follows UTC.

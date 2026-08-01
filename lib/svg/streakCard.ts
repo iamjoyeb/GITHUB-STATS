@@ -32,7 +32,7 @@ export function renderStreakCard(opts: StreakCardOptions): string {
     <text x="${centerX - 84}" y="${headerY}" font-size="20" font-weight="700" fill="${theme.title}">${escapeXml(username)}'s Streak</text>
 
     <g transform="translate(${centerX} ${curY})" text-anchor="middle">
-      <g transform="translate(-13 -58)">${flame}</g>
+      <g transform="translate(-13 -62)">${flame}</g>
       <text x="0" y="-8" font-size="30" font-weight="800" fill="${theme.text}">${streak.currentStreak} days</text>
       <text x="0" y="16" font-size="13" fill="${theme.subtext}">Current Streak</text>
     </g>

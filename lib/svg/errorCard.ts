@@ -14,7 +14,7 @@ export function renderErrorCard(theme: Theme, message = 'Unable to load stats'):
       <text x="0" y="0" font-size="19" font-weight="700" fill="${theme.error}">${escapeXml(message)}</text>
       <text x="0" y="28" font-size="13" fill="${theme.text}">Check that the username is correct and that the</text>
       <text x="0" y="48" font-size="13" fill="${theme.text}">GITHUB_TOKEN environment variable is set.</text>
-      <text x="0" y="78" font-size="12" fill="${theme.subtext}">GitHub API errors are cached for 30 minutes, then retried.</text>
+      <text x="0" y="78" font-size="12" fill="${theme.subtext}">Errors are not cached; retried on the next request.</text>
     </g>`;
 
   return svgDocument(width, height, content, message);

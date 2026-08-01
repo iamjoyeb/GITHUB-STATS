@@ -3,7 +3,7 @@ import { fetchTopLanguages } from '@/lib/github/languages';
 import { renderTopLangsCard } from '@/lib/svg/topLangsCard';
 import { renderErrorCard } from '@/lib/svg/errorCard';
 import { resolveTheme } from '@/lib/svg/themes';
-import { svgResponse } from '@/lib/response';
+import { NO_STORE, svgResponse } from '@/lib/response';
 import { cached, CACHE_TTL } from '@/lib/cache';
 import { clamp } from '@/lib/utils';
 
@@ -15,7 +15,7 @@ export async function GET(request: NextRequest) {
   const theme = resolveTheme(search.get('theme'));
 
   if (!username) {
-    return svgResponse(renderErrorCard(theme, 'Missing required parameter: username'));
+    return svgResponse(renderErrorCard(theme, 'Missing required parameter: username'), 200, NO_STORE);
   }
 
   const langsCount = clamp(parseInt(search.get('langs_count') ?? '6', 10) || 6, 1, 12);
@@ -26,6 +26,6 @@ export async function GET(request: NextRequest) {
     return svgResponse(renderTopLangsCard({ username, theme, langs, count: langsCount, hide }));
   } catch (error) {
     console.error(`[api/top-langs] failed for ${username}:`, error);
-    return svgResponse(renderErrorCard(theme));
+    return svgResponse(renderErrorCard(theme), 200, NO_STORE);
   }
 }
