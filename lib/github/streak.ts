@@ -5,7 +5,7 @@
  * current streak, longest streak, total contributions.
  */
 
-import { graphql, mapWithConcurrency } from './client';
+import { getViewerLogin, graphql, mapWithConcurrency } from './client';
 import { addDaysUTC, startOfDayUTC, toISODate } from '@/lib/utils';
 
 export interface DayCount {
@@ -22,48 +22,70 @@ export interface StreakStats {
 }
 
 interface YearCalendarQuery {
-  user: {
-    contributionsCollection: {
-      contributionCalendar: {
-        weeks: { contributionDays: { date: string; contributionCount: number }[] }[];
-      };
+  user?: ContributionCalendarNode;
+  viewer?: ContributionCalendarNode;
+}
+
+type ContributionCalendarNode = {
+  contributionsCollection: {
+    contributionCalendar: {
+      weeks: { contributionDays: { date: string; contributionCount: number }[] }[];
     };
   };
-}
+};
+
+const YEAR_CALENDAR_SELECTION = `
+  contributionsCollection(from: $from, to: $to) {
+    contributionCalendar {
+      weeks { contributionDays { date contributionCount } }
+    }
+  }
+`;
 
 const YEAR_CALENDAR_QUERY = `
   query YearCalendar($login: String!, $from: DateTime!, $to: DateTime!) {
     user(login: $login) {
-      contributionsCollection(from: $from, to: $to) {
-        contributionCalendar {
-          weeks { contributionDays { date contributionCount } }
-        }
-      }
+      ${YEAR_CALENDAR_SELECTION}
+    }
+  }
+`;
+
+// `viewer` (the token owner) includes private contributions that
+// `user(login:)` omits — use it when the requested username IS the token owner.
+const VIEWER_YEAR_CALENDAR_QUERY = `
+  query ViewerYearCalendar($from: DateTime!, $to: DateTime!) {
+    viewer {
+      ${YEAR_CALENDAR_SELECTION}
     }
   }
 `;
 
 /** All contribution days from account creation through today. */
 export async function fetchContributionDays(username: string): Promise<DayCount[]> {
-  const created = await graphql<{ user: { createdAt: string } }>(
-    `query CreatedAt($login: String!) { user(login: $login) { createdAt } }`,
-    { login: username }
-  );
+  const viewerLogin = await getViewerLogin();
+  const isViewer = username.toLowerCase() === viewerLogin.toLowerCase();
 
-  const fromYear = new Date(created.user.createdAt).getUTCFullYear();
+  const created = await graphql<{ user?: { createdAt: string }; viewer?: { createdAt: string } }>(
+    isViewer ? `query { viewer { createdAt } }` : `query CreatedAt($login: String!) { user(login: $login) { createdAt } }`,
+    isViewer ? {} : { login: username }
+  );
+  const createdAt = (created.user ?? created.viewer)!.createdAt;
+  const fromYear = new Date(createdAt).getUTCFullYear();
   const toYear = new Date().getUTCFullYear();
+
+  const query = isViewer ? VIEWER_YEAR_CALENDAR_QUERY : YEAR_CALENDAR_QUERY;
 
   const years: number[] = [];
   for (let y = fromYear; y <= toYear; y += 1) years.push(y);
 
   const perYear = await mapWithConcurrency(years, 6, async (year) => {
-    const data = await graphql<YearCalendarQuery>(YEAR_CALENDAR_QUERY, {
-      login: username,
+    const data = await graphql<YearCalendarQuery>(query, {
+      ...(isViewer ? {} : { login: username }),
       from: `${year}-01-01T00:00:00Z`,
       to: `${year + 1}-01-01T00:00:00Z`,
     });
-    return data.user.contributionsCollection.contributionCalendar.weeks.flatMap((w) =>
-      w.contributionDays.map((d) => ({ date: d.date, count: d.contributionCount }))
+    return (data.user ?? data.viewer)!.contributionsCollection.contributionCalendar.weeks.flatMap(
+      (w) => w.contributionDays.map((d) => ({ date: d.date, count: d.contributionCount }))
     );
   });
 

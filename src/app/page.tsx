@@ -7,6 +7,10 @@ const ENDPOINTS = [
   { path: '/api/snake', desc: 'Animated contribution-grid snake. Params: username, theme, speed.' },
 ];
 
+// Controls which username the demo links on this page point to.
+// Set NEXT_PUBLIC_DEMO_USERNAME in your env to demo the real profile owner.
+const DEMO_USER = process.env.NEXT_PUBLIC_DEMO_USERNAME || 'your-github-username';
+
 export default function Home() {
   return (
     <main>
@@ -26,7 +30,7 @@ export default function Home() {
       <ul>
         {ENDPOINTS.map((e) => (
           <li key={e.path}>
-            <a href={`${e.path}?username=octocat&theme=dark`}>
+            <a href={`${e.path}?username=${DEMO_USER}&theme=dark`}>
               <code>{e.path}</code>
             </a>{' '}
             — {e.desc}

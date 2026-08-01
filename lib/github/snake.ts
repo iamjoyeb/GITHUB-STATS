@@ -6,7 +6,7 @@
  * the SVG renderer (lib/svg/snakeCard.ts), not here.
  */
 
-import { graphql } from './client';
+import { getViewerLogin, graphql } from './client';
 import { addDaysUTC, startOfDayUTC } from '@/lib/utils';
 
 export interface SnakeDay {
@@ -32,39 +32,62 @@ export function contributionLevel(count: number): number {
 }
 
 interface SnakeCalendarQuery {
-  user: {
-    contributionsCollection: {
-      contributionCalendar: {
-        weeks: { contributionDays: { date: string; contributionCount: number }[] }[];
-      };
+  user?: ContributionCalendarNode;
+  viewer?: ContributionCalendarNode;
+}
+
+type ContributionCalendarNode = {
+  contributionsCollection: {
+    contributionCalendar: {
+      weeks: { contributionDays: { date: string; contributionCount: number }[] }[];
     };
   };
-}
+};
+
+const SNAKE_CALENDAR_SELECTION = `
+  contributionsCollection(from: $from, to: $to) {
+    contributionCalendar {
+      weeks { contributionDays { date contributionCount } }
+    }
+  }
+`;
 
 const SNAKE_CALENDAR_QUERY = `
   query SnakeCalendar($login: String!, $from: DateTime!, $to: DateTime!) {
     user(login: $login) {
-      contributionsCollection(from: $from, to: $to) {
-        contributionCalendar {
-          weeks { contributionDays { date contributionCount } }
-        }
-      }
+      ${SNAKE_CALENDAR_SELECTION}
+    }
+  }
+`;
+
+// `viewer` (the token owner) includes private contributions that
+// `user(login:)` omits — use it when the requested username IS the token owner.
+const VIEWER_SNAKE_CALENDAR_QUERY = `
+  query ViewerSnakeCalendar($from: DateTime!, $to: DateTime!) {
+    viewer {
+      ${SNAKE_CALENDAR_SELECTION}
     }
   }
 `;
 
 export async function fetchSnakeGrid(username: string): Promise<SnakeGrid> {
+  const viewerLogin = await getViewerLogin();
+  const isViewer = username.toLowerCase() === viewerLogin.toLowerCase();
+
   const today = startOfDayUTC(new Date());
   const from = addDaysUTC(today, -364);
   const to = addDaysUTC(today, 1); // exclusive
 
-  const data = await graphql<SnakeCalendarQuery>(SNAKE_CALENDAR_QUERY, {
-    login: username,
-    from: from.toISOString(),
-    to: to.toISOString(),
-  });
+  const data = await graphql<SnakeCalendarQuery>(
+    isViewer ? VIEWER_SNAKE_CALENDAR_QUERY : SNAKE_CALENDAR_QUERY,
+    {
+      ...(isViewer ? {} : { login: username }),
+      from: from.toISOString(),
+      to: to.toISOString(),
+    }
+  );
 
-  const calendar = data.user.contributionsCollection.contributionCalendar;
+  const calendar = (data.user ?? data.viewer)!.contributionsCollection.contributionCalendar;
 
   const weeks = calendar.weeks.slice(-53).map((w) =>
     w.contributionDays.map((d) => ({

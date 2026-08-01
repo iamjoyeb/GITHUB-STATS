@@ -6,7 +6,7 @@
  * - PRs / issues / repos contributed to: user connection totalCounts.
  */
 
-import { graphql, mapWithConcurrency } from './client';
+import { getViewerLogin, graphql, mapWithConcurrency } from './client';
 
 export interface UserOverview {
   username: string;
@@ -37,7 +37,8 @@ export interface YearAggregate {
 /* --------------------------------- queries ----------------------------- */
 
 interface UserQueryResult {
-  user: UserNode;
+  user?: UserNode;
+  viewer?: UserNode;
 }
 
 type UserNode = {
@@ -56,30 +57,45 @@ type UserNode = {
   };
 };
 
+/** Shared selection set — used by both the `user(login:)` and `viewer` variants. */
+const USER_SELECTION_SET = `
+  name
+  login
+  avatarUrl
+  createdAt
+  followers { totalCount }
+  repositoriesContributedTo(first: 1, contributionTypes: [COMMIT, PULL_REQUEST, ISSUE, REPOSITORY]) {
+    totalCount
+  }
+  pullRequests(first: 1) { totalCount }
+  issues(first: 1) { totalCount }
+  repositories(
+    first: 100
+    ownerAffiliations: OWNER
+    isFork: false
+    orderBy: { field: STARGAZERS, direction: DESC }
+    after: $cursor
+  ) {
+    totalCount
+    pageInfo { hasNextPage endCursor }
+    nodes { stargazerCount }
+  }
+`;
+
 const USER_QUERY = `
   query UserStats($login: String!, $cursor: String) {
     user(login: $login) {
-      name
-      login
-      avatarUrl
-      createdAt
-      followers { totalCount }
-      repositoriesContributedTo(first: 1, contributionTypes: [COMMIT, PULL_REQUEST, ISSUE, REPOSITORY]) {
-        totalCount
-      }
-      pullRequests(first: 1) { totalCount }
-      issues(first: 1) { totalCount }
-      repositories(
-        first: 100
-        ownerAffiliations: OWNER
-        isFork: false
-        orderBy: { field: STARGAZERS, direction: DESC }
-        after: $cursor
-      ) {
-        totalCount
-        pageInfo { hasNextPage endCursor }
-        nodes { stargazerCount }
-      }
+      ${USER_SELECTION_SET}
+    }
+  }
+`;
+
+// `viewer` (the token owner) is used when the requested username IS the token
+// owner: it includes private contributions/repos that `user(login:)` hides.
+const VIEWER_QUERY = `
+  query ViewerStats($cursor: String) {
+    viewer {
+      ${USER_SELECTION_SET}
     }
   }
 `;
@@ -87,21 +103,23 @@ const USER_QUERY = `
 const MAX_STAR_PAGES = 10; // 1000 repos max when summing stars
 
 export async function fetchUserOverview(username: string): Promise<UserOverview> {
+  const viewerLogin = await getViewerLogin();
+  const isViewer = username.toLowerCase() === viewerLogin.toLowerCase();
+
   let cursor: string | null = null;
   let totalStars = 0;
   let user: UserNode | null = null;
   let pages = 0;
 
   for (;;) {
-    const data: UserQueryResult = await graphql(USER_QUERY, {
-      login: username,
-      cursor,
-    });
-    user = data.user;
-    totalStars += data.user.repositories.nodes.reduce((sum, r) => sum + r.stargazerCount, 0);
-    cursor = data.user.repositories.pageInfo.hasNextPage
-      ? data.user.repositories.pageInfo.endCursor
-      : null;
+    const data: UserQueryResult = await graphql(
+      isViewer ? VIEWER_QUERY : USER_QUERY,
+      isViewer ? { cursor } : { login: username, cursor }
+    );
+    const node = (data.user ?? data.viewer)!;
+    user = node;
+    totalStars += node.repositories.nodes.reduce((sum, r) => sum + r.stargazerCount, 0);
+    cursor = node.repositories.pageInfo.hasNextPage ? node.repositories.pageInfo.endCursor : null;
     pages += 1;
     if (!cursor || pages >= MAX_STAR_PAGES) break;
   }
@@ -123,23 +141,38 @@ export async function fetchUserOverview(username: string): Promise<UserOverview>
 }
 
 interface YearContributionsQuery {
-  user: {
-    contributionsCollection: {
-      totalCommitContributions: number;
-      totalPullRequestContributions: number;
-      totalIssueContributions: number;
-    };
-  };
+  user?: YearContributionsNode;
+  viewer?: YearContributionsNode;
 }
+
+type YearContributionsNode = {
+  contributionsCollection: {
+    totalCommitContributions: number;
+    totalPullRequestContributions: number;
+    totalIssueContributions: number;
+  };
+};
+
+const YEAR_CONTRIBUTIONS_SELECTION = `
+  contributionsCollection(from: $from, to: $to) {
+    totalCommitContributions
+    totalPullRequestContributions
+    totalIssueContributions
+  }
+`;
 
 const YEAR_CONTRIBUTIONS_QUERY = `
   query YearContributions($login: String!, $from: DateTime!, $to: DateTime!) {
     user(login: $login) {
-      contributionsCollection(from: $from, to: $to) {
-        totalCommitContributions
-        totalPullRequestContributions
-        totalIssueContributions
-      }
+      ${YEAR_CONTRIBUTIONS_SELECTION}
+    }
+  }
+`;
+
+const VIEWER_YEAR_CONTRIBUTIONS_QUERY = `
+  query ViewerYearContributions($from: DateTime!, $to: DateTime!) {
+    viewer {
+      ${YEAR_CONTRIBUTIONS_SELECTION}
     }
   }
 `;
@@ -150,16 +183,20 @@ export async function fetchYearlyContributions(
   fromYear: number,
   toYear: number
 ): Promise<YearAggregate[]> {
+  const viewerLogin = await getViewerLogin();
+  const isViewer = username.toLowerCase() === viewerLogin.toLowerCase();
+  const query = isViewer ? VIEWER_YEAR_CONTRIBUTIONS_QUERY : YEAR_CONTRIBUTIONS_QUERY;
+
   const years: number[] = [];
   for (let y = fromYear; y <= toYear; y += 1) years.push(y);
 
   return mapWithConcurrency(years, 6, async (year) => {
-    const data = await graphql<YearContributionsQuery>(YEAR_CONTRIBUTIONS_QUERY, {
-      login: username,
+    const data = await graphql<YearContributionsQuery>(query, {
+      ...(isViewer ? {} : { login: username }),
       from: `${year}-01-01T00:00:00Z`,
       to: `${year + 1}-01-01T00:00:00Z`,
     });
-    const c = data.user.contributionsCollection;
+    const c = (data.user ?? data.viewer)!.contributionsCollection;
     return {
       year,
       commits: c.totalCommitContributions,

@@ -84,6 +84,22 @@ export async function graphql<T>(
   return body.data;
 }
 
+/* ------------------------------ viewer -------------------------------- */
+
+let cachedViewerLogin: string | null = null;
+
+/**
+ * Login of the account behind GITHUB_TOKEN (cached per serverless instance).
+ * Used to decide whether to query `viewer` (includes private contributions)
+ * instead of `user(login:)` (public-only).
+ */
+export async function getViewerLogin(): Promise<string> {
+  if (cachedViewerLogin) return cachedViewerLogin;
+  const data = await graphql<{ viewer: { login: string } }>(`query { viewer { login } }`);
+  cachedViewerLogin = data.viewer.login;
+  return cachedViewerLogin;
+}
+
 /* -------------------------------- REST --------------------------------- */
 
 export async function restGet<T>(
