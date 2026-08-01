@@ -11,14 +11,14 @@
  * `animation-iteration-count: infinite` (no SMIL freeze after a full lap).
  *
  * GROWTH: each lap the snake starts with exactly 2 segments (head + tail at
- * the first 2 cells of the path) and grows as the head advances through the
- * remaining cells — low contributions (count 1-3) add 1-2 segments, medium
- * (4-9) add 3-5, high (10+) add 6-8, seeded deterministically per day so
- * growth is stable across renders, capped at MAX_LEN total segments. Segment
- * k is hidden (opacity 0) until the lap point bornAt[k]/N where the
- * cumulative length first exceeds k, then snaps to opacity 1 and trails k
- * cells behind the head. At the loop point (100%/0%) every grown segment
- * returns to opacity 0, so each lap restarts from the 2-segment state.
+ * the first 2 cells of the path) and grows by exactly 2 segments for every
+ * contributing cell the head passes (empty cells add nothing), capped at
+ * MAX_LEN total segments. Segment k is hidden (opacity 0) until the lap
+ * point bornAt[k]/N where the cumulative length first exceeds k, then snaps
+ * to opacity 1 and trails k cells behind the head. At the loop point
+ * (100%/0%) every grown segment returns to opacity 0, so each lap restarts
+ * from the 2-segment state. Movement itself is fixed — the serpentine path
+ * and discrete one-cell spacing never change; only the length grows.
  *
  * Compactness: the serpentine path is piecewise straight (long horizontal
  * runs + single-cell vertical connectors), so keyframe stops at TURN cells
@@ -51,16 +51,6 @@ const FOOTER_H = 30;
 
 /** Maximum total snake length (head + body) — growth stops at this cap. */
 const MAX_LEN = 40;
-
-/** FNV-1a 32-bit hash → deterministic per-day growth, stable across renders. */
-function hashDate(date: string): number {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < date.length; i += 1) {
-    h ^= date.charCodeAt(i);
-    h = Math.imul(h, 0x01000193) >>> 0;
-  }
-  return h;
-}
 
 const LEVEL_COLORS: Record<'dark' | 'light', string[]> = {
   dark: ['#161b22', '#0e4429', '#006d32', '#26a641', '#39d353'],
@@ -127,14 +117,13 @@ export function renderSnakeCard(opts: SnakeCardOptions): string {
   }
 
   // ---- growth schedule: each lap starts 2 segments long; the head grows the
-  // snake as it advances through cells 2..N-1 (cells 0,1 are the start pose) ----
+  // snake by exactly 2 segments for every contributing cell it passes as it
+  // advances through cells 2..N-1 (cells 0,1 are the start pose; empty cells
+  // add nothing). Movement stays fixed — only the length grows. ----
   const growth: number[] = new Array(N).fill(0);
   for (let i = 2; i < N; i += 1) {
     const cell = grid.weeks[order[i].w]?.[order[i].d];
-    const count = cell?.count ?? 0;
-    if (count <= 0) continue;
-    const [lo, hi] = count <= 3 ? [1, 2] : count <= 9 ? [3, 5] : [6, 8];
-    growth[i] = lo + (hashDate(cell.date) % (hi - lo + 1));
+    growth[i] = (cell?.count ?? 0) > 0 ? 2 : 0;
   }
   // lenAt[i] = total snake length once the head has reached cell i (capped)
   const lenAt: number[] = new Array(N).fill(2);
