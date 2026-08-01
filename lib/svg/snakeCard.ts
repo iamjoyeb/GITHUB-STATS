@@ -1,8 +1,11 @@
 /**
  * SVG renderer for /api/snake — an animated contribution-grid snake.
  *
- * Pure CSS keyframes (no SMIL). The head follows a serpentine path through
- * the grid; every body segment replays the SAME path rule phase-shifted by
+ * Pure CSS keyframes (no SMIL). The head follows a fixed clockwise SPIRAL
+ * path through the grid (starting at the top-right corner, moving left along
+ * the top row, then down, right, up — all four directions — spiraling inward
+ * to the middle); every body segment replays the SAME path rule
+ * phase-shifted by
  * k cells through a NEGATIVE animation-delay, so segment k sits at
  * `order[(currentIndex - k + N) % N]` — one full discrete cell behind the
  * segment in front of it, at every instant, exactly like classic Snake.
@@ -17,16 +20,16 @@
  * point bornAt[k]/N where the cumulative length first exceeds k, then snaps
  * to opacity 1 and trails k cells behind the head. At the loop point
  * (100%/0%) every grown segment returns to opacity 0, so each lap restarts
- * from the 2-segment state. Movement itself is fixed — the serpentine path
- * and discrete one-cell spacing never change; only the length grows.
+ * from the 2-segment state. Movement itself is fixed — the spiral path and
+ * discrete one-cell spacing never change; only the length grows.
  *
- * Compactness: the serpentine path is piecewise straight (long horizontal
- * runs + single-cell vertical connectors), so keyframe stops at TURN cells
- * only reproduce every grid cell exactly — interpolation between two
- * collinear stops is pixel-identical to stepping through the cells between
- * them. The final wrap step (last cell -> first cell) is an instant
- * teleport via `animation-timing-function: step-end`, never a diagonal
- * sweep, so segments are always on discrete cells.
+ * Compactness: the spiral path is piecewise straight (long straight runs +
+ * single-cell turns), so keyframe stops at TURN cells only reproduce every
+ * grid cell exactly — interpolation between two collinear stops is
+ * pixel-identical to stepping through the cells between them. The final wrap
+ * step (last cell -> first cell) is an instant teleport via
+ * `animation-timing-function: step-end`, never a diagonal sweep, so segments
+ * are always on discrete cells.
  */
 
 import type { SnakeGrid } from '@/lib/github/snake';
@@ -87,13 +90,41 @@ export function renderSnakeCard(opts: SnakeCardOptions): string {
   const xOf = (w: number) => ox + w * PITCH;
   const yOf = (d: number) => oy + d * PITCH;
 
-  // ---- serpentine visit order (row by row, alternating direction) ----
+  // ---- visit order: fixed clockwise SPIRAL starting at the TOP-RIGHT corner
+  // (moving left along the top row, then down the left column, right along the
+  // bottom row, up the right column, and inward), so the snake moves in all
+  // four directions and turns at every side — outer corners first, then rings
+  // closer to the middle — always on the same deterministic path. ----
   const order: { w: number; d: number }[] = [];
-  for (let d = 0; d < days; d += 1) {
-    if (d % 2 === 0) {
-      for (let w = 0; w < weeks; w += 1) order.push({ w, d });
-    } else {
-      for (let w = weeks - 1; w >= 0; w -= 1) order.push({ w, d });
+  {
+    const dirs = [
+      [-1, 0], // left
+      [0, 1], // down
+      [1, 0], // right
+      [0, -1], // up
+    ];
+    const visited = new Set<string>();
+    let w = weeks - 1;
+    let r = 0;
+    let dir = 0;
+    order.push({ w, d: r });
+    visited.add(`${w}:${r}`);
+    while (order.length < weeks * days) {
+      let moved = false;
+      for (let t = 0; t < 4; t += 1) {
+        const nw = w + dirs[dir][0];
+        const nr = r + dirs[dir][1];
+        if (nw >= 0 && nw < weeks && nr >= 0 && nr < days && !visited.has(`${nw}:${nr}`)) {
+          w = nw;
+          r = nr;
+          order.push({ w, d: r });
+          visited.add(`${w}:${nr}`);
+          moved = true;
+          break;
+        }
+        dir = (dir + 1) % 4;
+      }
+      if (!moved) break; // full grid always terminates; defensive guard
     }
   }
 
