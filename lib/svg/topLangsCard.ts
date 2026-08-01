@@ -48,7 +48,7 @@ export function renderTopLangsCard(opts: TopLangsCardOptions): string {
       const pct = Math.min(100, lang.percent);
       const fill =
         pct > 0
-          ? `<rect x="${barX}" y="${rowY + 16}" width="${((barW * pct) / 100).toFixed(1)}" height="${BAR_H}" rx="${BAR_H / 2}" fill="${theme.accent}"/>`
+          ? `<rect x="${barX}" y="16" width="${((barW * pct) / 100).toFixed(1)}" height="${BAR_H}" rx="${BAR_H / 2}" fill="${theme.accent}"/>`
           : '';
       return (
         `<g transform="translate(0 ${rowY})">` +
