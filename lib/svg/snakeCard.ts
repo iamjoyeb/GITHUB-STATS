@@ -10,6 +10,16 @@
  * them and reset at the start of each lap. Everything loops forever via
  * `animation-iteration-count: infinite` (no SMIL freeze after a full lap).
  *
+ * GROWTH: each lap the snake starts with exactly 2 segments (head + tail at
+ * the first 2 cells of the path) and grows as the head advances through the
+ * remaining cells — low contributions (count 1-3) add 1-2 segments, medium
+ * (4-9) add 3-5, high (10+) add 6-8, seeded deterministically per day so
+ * growth is stable across renders, capped at MAX_LEN total segments. Segment
+ * k is hidden (opacity 0) until the lap point bornAt[k]/N where the
+ * cumulative length first exceeds k, then snaps to opacity 1 and trails k
+ * cells behind the head. At the loop point (100%/0%) every grown segment
+ * returns to opacity 0, so each lap restarts from the 2-segment state.
+ *
  * Compactness: the serpentine path is piecewise straight (long horizontal
  * runs + single-cell vertical connectors), so keyframe stops at TURN cells
  * only reproduce every grid cell exactly — interpolation between two
@@ -39,8 +49,18 @@ const PAD = 24;
 const HEADER_H = 40;
 const FOOTER_H = 30;
 
-/** Trailing body segments behind the head (head + BODY_SEGMENTS = total length). */
-const BODY_SEGMENTS = 9;
+/** Maximum total snake length (head + body) — growth stops at this cap. */
+const MAX_LEN = 40;
+
+/** FNV-1a 32-bit hash → deterministic per-day growth, stable across renders. */
+function hashDate(date: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < date.length; i += 1) {
+    h ^= date.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h;
+}
 
 const LEVEL_COLORS: Record<'dark' | 'light', string[]> = {
   dark: ['#161b22', '#0e4429', '#006d32', '#26a641', '#39d353'],
@@ -106,6 +126,34 @@ export function renderSnakeCard(opts: SnakeCardOptions): string {
     }
   }
 
+  // ---- growth schedule: each lap starts 2 segments long; the head grows the
+  // snake as it advances through cells 2..N-1 (cells 0,1 are the start pose) ----
+  const growth: number[] = new Array(N).fill(0);
+  for (let i = 2; i < N; i += 1) {
+    const cell = grid.weeks[order[i].w]?.[order[i].d];
+    const count = cell?.count ?? 0;
+    if (count <= 0) continue;
+    const [lo, hi] = count <= 3 ? [1, 2] : count <= 9 ? [3, 5] : [6, 8];
+    growth[i] = lo + (hashDate(cell.date) % (hi - lo + 1));
+  }
+  // lenAt[i] = total snake length once the head has reached cell i (capped)
+  const lenAt: number[] = new Array(N).fill(2);
+  let len = 2;
+  for (let i = 2; i < N; i += 1) {
+    len = Math.min(MAX_LEN, len + growth[i]);
+    lenAt[i] = len;
+  }
+  const finalLen = lenAt[N - 1];
+  // bornAt[k] = first head-cell index where the cumulative length exceeds k
+  // (segment k becomes visible there); segments 0 and 1 are born at the start
+  const bornAt: number[] = new Array(finalLen).fill(0);
+  for (let i = 2, k = 2; i < N && k < finalLen; i += 1) {
+    while (k < finalLen && lenAt[i] > k) {
+      bornAt[k] = i;
+      k += 1;
+    }
+  }
+
   // ---- shared path rule (the head's schedule) ----
   // Stop at every turn cell t at fraction t/N of the lap. The LAST stop gets
   // step-end so the wrap (order[N-1] -> order[0]) is an instant teleport.
@@ -139,7 +187,41 @@ export function renderSnakeCard(opts: SnakeCardOptions): string {
         `${pct}%{fill:${eaten}}100%{fill:${eaten}}}`;
     }
   }
-  const style = `<style>${cellRules}${snakeRules}</style>`;
+  // ---- tail rule: the second segment has a special start pose at order[1]
+  // (so each lap begins with the classic 2-segment snake on the first 2 cells),
+  // then trails exactly one cell behind the head for the rest of the lap. The
+  // 0% stop is step-end so the tail holds its start cell while the head closes
+  // in, then swaps to order[0] the instant the head arrives — no overlap. ----
+  const pct = (j: number) => ((j / N) * 100).toFixed(4);
+  const tailStops = [
+    `0%{transform:translate(${xOf(order[1].w)}px,${yOf(order[1].d)}px);animation-timing-function:step-end}`,
+    `${pct(1)}%{transform:translate(${xOf(order[0].w)}px,${yOf(order[0].d)}px)}`,
+  ];
+  for (const t of turns) {
+    if (t === 0 || t === N - 1) continue;
+    const c = order[t];
+    tailStops.push(`${pct(t + 1)}%{transform:translate(${xOf(c.w)}px,${yOf(c.d)}px)}`);
+  }
+  const lastTail = order[N - 2];
+  tailStops.push(
+    `${pct(N - 1)}%{transform:translate(${xOf(lastTail.w)}px,${yOf(lastTail.d)}px);animation-timing-function:step-end}`
+  );
+  tailStops.push(`100%{transform:translate(${xOf(order[1].w)}px,${yOf(order[1].d)}px)}`);
+  const tailRule = `@keyframes snakeTail{${tailStops.join('')}}`;
+
+  // ---- growth opacity rules: one per distinct birth cell. Each hides its
+  // segment (opacity 0, step-end) until bornAt/N of the lap, shows it (opacity
+  // 1, step-end) through the rest, and resets to 0 at 100% so the next lap
+  // restarts from the 2-segment state. ----
+  const bornSet = new Set<number>();
+  for (let k = 2; k < finalLen; k += 1) bornSet.add(bornAt[k]);
+  let growRules = '';
+  for (const j of bornSet) {
+    growRules +=
+      `@keyframes grow${j}{0%{opacity:0;animation-timing-function:step-end}` +
+      `${pct(j)}%{opacity:1;animation-timing-function:step-end}100%{opacity:0}}`;
+  }
+  const style = `<style>${cellRules}${growRules}${tailRule}${snakeRules}</style>`;
 
   // ---- cells ----
   let cells = '';
@@ -167,12 +249,19 @@ export function renderSnakeCard(opts: SnakeCardOptions): string {
   const eyeColor = EYE_COLORS[theme.id];
 
   let snake = '';
-  for (let k = BODY_SEGMENTS; k >= 1; k -= 1) {
+  // grown body segments (rearmost drawn first, on the bottom): each trails k
+  // cells behind the head via the phase-shifted shared rule and is hidden by
+  // its growN opacity rule until its birth cell in the lap
+  for (let k = finalLen - 1; k >= 2; k -= 1) {
     const delay = -(((N - k) % N) / N) * lap; // phase shift: k cells behind the head
     snake +=
       `<rect x="0" y="0" width="${CELL}" height="${CELL}" rx="2" fill="${bodyColor}" ` +
-      `style="animation:snakePath ${lap}s linear ${delay.toFixed(3)}s infinite"/>`;
+      `style="animation:snakePath ${lap}s linear ${delay.toFixed(3)}s infinite, grow${bornAt[k]} ${lap}s linear 0s infinite"/>`;
   }
+  // tail (segment 1): start pose at order[1], then one cell behind the head
+  snake +=
+    `<rect x="0" y="0" width="${CELL}" height="${CELL}" rx="2" fill="${bodyColor}" ` +
+    `style="animation:snakeTail ${lap}s linear 0s infinite"/>`;
   // head (drawn last, on top): slightly different shade + eyes
   snake +=
     `<g style="animation:snakePath ${lap}s linear 0s infinite">` +
