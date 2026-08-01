@@ -16,20 +16,20 @@
  * them and reset at the start of each lap. Everything loops forever via
  * `animation-iteration-count: infinite` (no SMIL freeze after a full lap).
  *
- * GROWTH: each lap the snake starts with exactly 2 segments (head + tail;
- * the closed loop parks the tail at the classic snk start pose (1,-1) above
- * the top-left corner with zero extra CSS) and grows by exactly 2 segments
- * for every contributing cell the head passes (empty cells add nothing),
- * capped at MAX_LEN total segments. Segment k is hidden (opacity 0) until
- * the lap point bornAt[k]/N where the cumulative length first exceeds k,
- * then snaps to opacity 1 and trails k cells behind the head. At the loop
- * point (100%/0%) every grown segment returns to opacity 0, so each lap
- * restarts from the 2-segment state. Movement itself is fixed — the snk path
- * and discrete one-cell spacing never change; only the length grows.
+ * GROWTH: each lap the snake starts with exactly 4 segments (head + tail +
+ * two more, parked at the classic snk start pose (0..3,-1) above the
+ * top-left corner with zero extra CSS) and grows by exactly 2 segments for
+ * every contributing cell the head passes (empty cells add nothing), capped
+ * at MAX_LEN total segments. Segment k is hidden (opacity 0) until the lap
+ * point bornAt[k]/N where the cumulative length first exceeds k, then fades
+ * in over a short window and trails k cells behind the head. Near the loop
+ * point every grown segment fades back out, so each lap restarts from the
+ * 4-segment state. Movement itself is fixed — the snk path and discrete
+ * one-cell spacing never change; only the length grows.
  *
- * Compactness: the path is piecewise straight at uniform speed (including the
- * diagonal glide, which is a straight run of 42 uniform fractional steps), so
- * keyframe stops at TURN cells only reproduce every grid cell exactly —
+ * Compactness: the path is piecewise straight at uniform one-cell speed
+ * (every step is an exact axis-aligned 1-cell move), so keyframe stops at
+ * TURN cells only reproduce every grid cell exactly —
  * interpolation between two collinear stops is pixel-identical to stepping
  * through the cells between them. The path is a CLOSED loop (order[0] is the
  * cell the head reaches at exactly 100%; the final return cell above the top
@@ -58,8 +58,27 @@ const PAD = 24;
 const HEADER_H = 40;
 const FOOTER_H = 30;
 
-/** Maximum total snake length (head + body) — growth stops at this cap. */
-const MAX_LEN = 40;
+/** Starting snake length at the top of each lap (head + 3 tail blocks). */
+const BASE_LEN = 4;
+/**
+ * Maximum total snake length (head + body) — growth stops at this cap.
+ * The snk path revisits the right-edge cells (e.g. (52,6) at indices 63 and
+ * 79, only 16 steps apart), so a snake longer than the tightest revisit gap
+ * would overlap itself (the head riding its own tail). 16 = that gap, so the
+ * snake can never cross itself anywhere on the path.
+ */
+const MAX_LEN = 16;
+/**
+ * Length of the eat/grow transitions, in percent of one lap. The eaten cell
+ * fades to the eaten color over this window after the head arrives, and each
+ * new body segment fades in over the same window (instead of snapping), so
+ * the growth reads as smooth, not an instant length jump.
+ */
+const FADE_PCT = 2.5;
+/** Grown segments start fading back out this far before the loop point, so
+ * the snake smoothly shrinks back to BASE_LEN at the reset instead of
+ * disappearing in one frame. */
+const RESET_PCT = 96;
 
 const LEVEL_COLORS: Record<'dark' | 'light', string[]> = {
   dark: ['#161b22', '#0e4429', '#006d32', '#26a641', '#39d353'],
@@ -100,12 +119,11 @@ export function renderSnakeCard(opts: SnakeCardOptions): string {
   // 52-wide x 7-tall grid + off-grid excursions: row -1 sits ABOVE the grid,
   // row 7 BELOW it, cols 52/53 to the RIGHT of it. Runs are (start, per-step
   // delta, step count); the head drops in above the top-left corner, sweeps
-  // the top row right, zigzags down the right edge, glides diagonally back to
-  // the middle, zigzags up through the left-middle and returns above the top
-  // row to the start — a closed loop that moves in all four directions and
-  // turns at every side, always on the same deterministic path. The diagonal
-  // glide is 41 left + 1 down spread over 42 uniform fractional steps, so the
-  // head sweeps it as one continuous straight glide (exactly like snk).
+  // the top row right, zigzags down the right edge, sweeps back along the
+  // bottom row (row 6 — the exact snk return line, which passes every cell
+  // of that row), zigzags up through the left-middle and returns above the
+  // top row to the start — a closed loop that moves in all four directions
+  // and turns at every side, always on the same deterministic path.
   const order: { w: number; d: number }[] = [{ w: 0, d: -1 }];
   {
     const runs: { x: number; y: number; dx: number; dy: number; n: number }[] = [
@@ -123,7 +141,8 @@ export function renderSnakeCard(opts: SnakeCardOptions): string {
       { x: 52, y: 0, dx: -1, dy: 0, n: 1 }, // left
       { x: 51, y: 0, dx: 0, dy: 1, n: 5 }, // down the right edge again
       { x: 51, y: 5, dx: 1, dy: 0, n: 1 }, // right
-      { x: 52, y: 5, dx: -41 / 42, dy: 1 / 42, n: 42 }, // diagonal glide -> (11,6)
+      { x: 52, y: 5, dx: 0, dy: 1, n: 1 }, // down to row 6
+      { x: 52, y: 6, dx: -1, dy: 0, n: 41 }, // sweep back along the bottom row -> (11,6)
       { x: 11, y: 6, dx: 0, dy: -1, n: 3 }, // up through the middle
       { x: 11, y: 3, dx: -1, dy: 0, n: 2 }, // left
       { x: 9, y: 3, dx: 0, dy: -1, n: 2 }, // up
@@ -145,7 +164,14 @@ export function renderSnakeCard(opts: SnakeCardOptions): string {
 
   const N = order.length;
   const lap = clamp(speed, 6, 60);
-  const indexOf = new Map(order.map((p, i) => [`${p.w}:${p.d}`, i]));
+  // first-visit index per grid cell: a revisited cell (the path passes the
+  // right-edge cells twice) is eaten on its FIRST pass, not its second — the
+  // Map must keep the earliest index.
+  const indexOf = new Map<string, number>();
+  for (let i = 0; i < N; i += 1) {
+    const key = `${order[i].w}:${order[i].d}`;
+    if (!indexOf.has(key)) indexOf.set(key, i);
+  }
 
   // ---- turn cells: indices where the path direction changes (plus the
   // path start 0 and the final cell N-1, one step before the closed-loop
@@ -165,11 +191,11 @@ export function renderSnakeCard(opts: SnakeCardOptions): string {
     }
   }
 
-  // ---- growth schedule: each lap starts 2 segments long; the head grows the
-  // snake by exactly 2 segments for every contributing cell it passes as it
-  // advances through cells 2..N-1 (cells 0,1 are the start pose; empty cells
-  // add nothing; a revisited cell grows only on its first visit). Movement
-  // stays fixed — only the length grows. ----
+  // ---- growth schedule: each lap starts BASE_LEN segments long; the head
+  // grows the snake by exactly 2 segments for every contributing cell it
+  // passes as it advances through cells 2..N-1 (cells 0..1 are the start
+  // pose; empty cells add nothing; a revisited cell grows only on its first
+  // visit), capped at MAX_LEN. Movement stays fixed — only the length grows. ----
   const growth: number[] = new Array(N).fill(0);
   const grownOnce = new Set<string>();
   for (let i = 2; i < N; i += 1) {
@@ -180,17 +206,18 @@ export function renderSnakeCard(opts: SnakeCardOptions): string {
     growth[i] = (cell?.count ?? 0) > 0 ? 2 : 0;
   }
   // lenAt[i] = total snake length once the head has reached cell i (capped)
-  const lenAt: number[] = new Array(N).fill(2);
-  let len = 2;
+  const lenAt: number[] = new Array(N).fill(BASE_LEN);
+  let len = BASE_LEN;
   for (let i = 2; i < N; i += 1) {
     len = Math.min(MAX_LEN, len + growth[i]);
     lenAt[i] = len;
   }
   const finalLen = lenAt[N - 1];
   // bornAt[k] = first head-cell index where the cumulative length exceeds k
-  // (segment k becomes visible there); segments 0 and 1 are born at the start
+  // (segment k becomes visible there); segments 0..BASE_LEN-1 are born at the
+  // start
   const bornAt: number[] = new Array(finalLen).fill(0);
-  for (let i = 2, k = 2; i < N && k < finalLen; i += 1) {
+  for (let i = 2, k = BASE_LEN; i < N && k < finalLen; i += 1) {
     while (k < finalLen && lenAt[i] > k) {
       bornAt[k] = i;
       k += 1;
@@ -216,7 +243,8 @@ export function renderSnakeCard(opts: SnakeCardOptions): string {
   // flip). Cells the snake never visits keep their static contribution color
   // for the whole lap (the path does not cover the entire grid). ----
   // Cell at path index i: contribution color until the head arrives at
-  // i/N of the lap, then eaten to the end of the lap, reset next lap.
+  // i/N of the lap, then fades to eaten over FADE_PCT (smooth, not a snap),
+  // stays eaten to the end of the lap, resets next lap.
   let cellRules = '';
   const levels = LEVEL_COLORS[theme.id];
   const eaten = EATEN_COLORS[theme.id];
@@ -229,25 +257,30 @@ export function renderSnakeCard(opts: SnakeCardOptions): string {
       if (idx === undefined) continue; // off-path — never eaten
       const color = levels[level];
       const pct = ((idx / N) * 100).toFixed(4);
+      const end = ((idx / N + FADE_PCT / 100) * 100).toFixed(4);
       cellRules +=
-        `@keyframes eat${idx}{0%{fill:${color};animation-timing-function:step-end}` +
-        `${pct}%{fill:${eaten}}100%{fill:${eaten}}}`;
+        `@keyframes eat${idx}{0%{fill:${color}}` +
+        `${pct}%{fill:${color}}${end}%{fill:${eaten}}100%{fill:${eaten}}}`;
     }
   }
   // ---- tail: the plain shared rule needs NO special start pose — with the
-  // closed loop, segment k=1's negative delay parks it at order[N-1] = (1,-1)
-  // at t=0, which IS the classic snk start pose (head above the top-left
-  // corner at (0,-1), tail one cell to its right), and it trails exactly one
-  // cell behind the head all lap. Only the grown segments (k>=2) are hidden
-  // by their growN opacity rule until their birth cell in the lap. ----
+  // closed loop, segment k's negative delay parks the base segments at
+  // order[N-k] = (1..3,-1) at t=0, which IS the classic snk start pose (head
+  // above the top-left corner at (0,-1), the body trailing to its right), and
+  // each trails exactly k cells behind the head all lap. Only the grown
+  // segments (k >= BASE_LEN) are hidden by their growN opacity rule until
+  // their birth cell in the lap, fading in/out smoothly. ----
   const pct = (j: number) => ((j / N) * 100).toFixed(4);
   const bornSet = new Set<number>();
-  for (let k = 2; k < finalLen; k += 1) bornSet.add(bornAt[k]);
+  for (let k = BASE_LEN; k < finalLen; k += 1) bornSet.add(bornAt[k]);
   let growRules = '';
   for (const j of bornSet) {
+    const born = pct(j);
+    const bornEnd = ((j / N + FADE_PCT / 100) * 100).toFixed(4);
     growRules +=
-      `@keyframes grow${j}{0%{opacity:0;animation-timing-function:step-end}` +
-      `${pct(j)}%{opacity:1;animation-timing-function:step-end}100%{opacity:0}}`;
+      `@keyframes grow${j}{0%{opacity:0}` +
+      `${born}%{opacity:0}${bornEnd}%{opacity:1}` +
+      `${RESET_PCT}%{opacity:1}100%{opacity:0}}`;
   }
   const style = `<style>${cellRules}${growRules}${snakeRules}</style>`;
 
@@ -277,14 +310,15 @@ export function renderSnakeCard(opts: SnakeCardOptions): string {
   const eyeColor = EYE_COLORS[theme.id];
 
   let snake = '';
-  // body: the tail (k=1) uses the plain phase-shifted shared rule — no custom
-  // rule needed, the closed loop parks it at the classic start pose (1,-1).
-  // Grown segments (rearmost drawn first, on the bottom): each trails k cells
-  // behind the head via the phase-shifted shared rule and is hidden by its
-  // growN opacity rule until its birth cell in the lap
+  // body: the BASE_LEN-1 segments behind the head use the plain phase-shifted
+  // shared rule — no custom rule needed, the closed loop parks them at the
+  // classic snk start pose (1..3,-1) at t=0. Grown segments (rearmost drawn
+  // first, on the bottom): each trails k cells behind the head via the
+  // phase-shifted shared rule and is hidden by its growN opacity rule until
+  // its birth cell in the lap
   for (let k = finalLen - 1; k >= 1; k -= 1) {
     const delay = -(((N - k) % N) / N) * lap; // phase shift: k cells behind the head
-    const grow = k >= 2 ? `, grow${bornAt[k]} ${lap}s linear 0s infinite` : '';
+    const grow = k >= BASE_LEN ? `, grow${bornAt[k]} ${lap}s linear 0s infinite` : '';
     snake +=
       `<rect x="0" y="0" width="${CELL}" height="${CELL}" rx="2" fill="${bodyColor}" ` +
       `style="animation:snakePath ${lap}s linear ${delay.toFixed(3)}s infinite${grow}"/>`;
