@@ -89,7 +89,13 @@ export async function fetchContributionDays(username: string): Promise<DayCount[
     );
   });
 
-  return perYear.flat();
+  // GitHub's contributionCalendar includes the `to` boundary day of each
+  // range query. For the current-year query (to = Jan 1 of next year) that
+  // injects FUTURE days with 0 contributions into the data, which makes the
+  // streak math start from a future date instead of today (current streak
+  // always reported 0). Filter to real days (<= today) only.
+  const todayIso = toISODate(startOfDayUTC(new Date()));
+  return perYear.flat().filter((d) => d.date <= todayIso);
 }
 
 export function computeStreakStats(days: DayCount[]): StreakStats {
