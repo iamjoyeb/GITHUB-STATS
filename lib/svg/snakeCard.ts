@@ -1,11 +1,22 @@
 /**
- * SVG renderer for /api/snake — an animated contribution-grid snake in the
- * style of Platane/snk. Uses SMIL (animateMotion + animate) so it works in
- * plain <img> tags and inside GitHub READMEs.
+ * SVG renderer for /api/snake — an animated contribution-grid snake.
  *
- * The snake follows a deterministic serpentine path through the grid; cells
- * with contributions flip to the "eaten" color when the head reaches them,
- * and the animation loops forever (cells reappear each lap).
+ * Pure CSS keyframes (no SMIL). The head follows a serpentine path through
+ * the grid; every body segment replays the SAME path rule phase-shifted by
+ * k cells through a NEGATIVE animation-delay, so segment k sits at
+ * `order[(currentIndex - k + N) % N]` — one full discrete cell behind the
+ * segment in front of it, at every instant, exactly like classic Snake.
+ * Contribution cells flip to the "eaten" color the moment the head reaches
+ * them and reset at the start of each lap. Everything loops forever via
+ * `animation-iteration-count: infinite` (no SMIL freeze after a full lap).
+ *
+ * Compactness: the serpentine path is piecewise straight (long horizontal
+ * runs + single-cell vertical connectors), so keyframe stops at TURN cells
+ * only reproduce every grid cell exactly — interpolation between two
+ * collinear stops is pixel-identical to stepping through the cells between
+ * them. The final wrap step (last cell -> first cell) is an instant
+ * teleport via `animation-timing-function: step-end`, never a diagonal
+ * sweep, so segments are always on discrete cells.
  */
 
 import type { SnakeGrid } from '@/lib/github/snake';
@@ -28,12 +39,19 @@ const PAD = 24;
 const HEADER_H = 40;
 const FOOTER_H = 30;
 
+/** Trailing body segments behind the head (head + BODY_SEGMENTS = total length). */
+const BODY_SEGMENTS = 9;
+
 const LEVEL_COLORS: Record<'dark' | 'light', string[]> = {
   dark: ['#161b22', '#0e4429', '#006d32', '#26a641', '#39d353'],
   light: ['#ebedf0', '#9be9a8', '#40c463', '#30a14e', '#216e39'],
 };
 const EATEN_COLORS: Record<'dark' | 'light', string> = { dark: '#0d1117', light: '#ffffff' };
-const SNAKE_COLORS: Record<'dark' | 'light', string> = { dark: '#39d353', light: '#1a7f37' };
+/** Head is a lighter green, distinct from every grid level color (dark level-4 is #39d353). */
+const HEAD_COLORS: Record<'dark' | 'light', string> = { dark: '#7ee787', light: '#1a7f37' };
+/** Body blocks use a darker shade so the head reads as the front of the snake. */
+const BODY_COLORS: Record<'dark' | 'light', string> = { dark: '#1f883d', light: '#116329' };
+const EYE_COLORS: Record<'dark' | 'light', string> = { dark: '#0d1117', light: '#ffffff' };
 
 export function renderSnakeCard(opts: SnakeCardOptions): string {
   const { username, theme, grid, speed } = opts;
@@ -56,8 +74,8 @@ export function renderSnakeCard(opts: SnakeCardOptions): string {
 
   const ox = PAD;
   const oy = PAD + HEADER_H;
-  const cx = (w: number) => ox + w * PITCH + CELL / 2;
-  const cy = (d: number) => oy + d * PITCH + CELL / 2;
+  const xOf = (w: number) => ox + w * PITCH;
+  const yOf = (d: number) => oy + d * PITCH;
 
   // ---- serpentine visit order (row by row, alternating direction) ----
   const order: { w: number; d: number }[] = [];
@@ -69,63 +87,99 @@ export function renderSnakeCard(opts: SnakeCardOptions): string {
     }
   }
 
-  // ---- motion path through cell centers + cumulative distances ----
-  const dPath = order
-    .map((p, i) => `${i === 0 ? 'M' : 'L'} ${cx(p.w).toFixed(1)} ${cy(p.d).toFixed(1)}`)
-    .join(' ');
-
-  const dist = new Array<number>(order.length).fill(0);
-  let acc = 0;
-  for (let i = 0; i < order.length; i += 1) {
-    dist[i] = acc;
-    if (i < order.length - 1) {
-      const a = order[i];
-      const b = order[i + 1];
-      acc += Math.hypot(cx(b.w) - cx(a.w), cy(b.d) - cy(a.d));
-    }
-  }
-  const totalDist = acc || 1;
-
+  const N = order.length;
   const lap = clamp(speed, 6, 60);
   const indexOf = new Map(order.map((p, i) => [`${p.w}:${p.d}`, i]));
+
+  // ---- turn cells: indices where the serpentine direction changes ----
+  const turns: number[] = [];
+  for (let i = 0; i < N; i += 1) {
+    const prev = order[i - 1];
+    const next = order[i + 1];
+    const p = order[i];
+    if (i === 0 || i === N - 1) {
+      turns.push(i);
+    } else {
+      const inDir = { dw: p.w - prev.w, dd: p.d - prev.d };
+      const outDir = { dw: next.w - p.w, dd: next.d - p.d };
+      if (inDir.dw !== outDir.dw || inDir.dd !== outDir.dd) turns.push(i);
+    }
+  }
+
+  // ---- shared path rule (the head's schedule) ----
+  // Stop at every turn cell t at fraction t/N of the lap. The LAST stop gets
+  // step-end so the wrap (order[N-1] -> order[0]) is an instant teleport.
+  // Body segments reuse this same rule with a negative animation-delay of
+  // -((N - k) / N) * lap, which shifts their phase so they trail exactly k
+  // cells behind the head (order[(currentIndex - k + N) % N]) at all times.
+  const frames = turns.map((t) => {
+    const cell = order[t];
+    const stepEnd = t === N - 1 ? ';animation-timing-function:step-end' : '';
+    return `${((t / N) * 100).toFixed(4)}%{transform:translate(${xOf(cell.w)}px,${yOf(cell.d)}px)${stepEnd}}`;
+  });
+  const head = order[0];
+  const snakeRules = `@keyframes snakePath{${frames.join('')}100%{transform:translate(${xOf(head.w)}px,${yOf(head.d)}px)}}`;
+
+  // ---- CSS keyframes: one rule per contributing cell (eaten flip) ----
+  // Cell at order index i: contribution color until the head arrives at
+  // i/N of the lap, then eaten to the end of the lap, reset next lap.
+  let cellRules = '';
   const levels = LEVEL_COLORS[theme.id];
   const eaten = EATEN_COLORS[theme.id];
+  for (let w = 0; w < weeks; w += 1) {
+    for (let d = 0; d < days; d += 1) {
+      const cell = grid.weeks[w]?.[d];
+      const level = cell?.level ?? 0;
+      if (level <= 0) continue;
+      const idx = indexOf.get(`${w}:${d}`) ?? 0;
+      const color = levels[level];
+      const pct = ((idx / N) * 100).toFixed(4);
+      cellRules +=
+        `@keyframes eat${idx}{0%{fill:${color};animation-timing-function:step-end}` +
+        `${pct}%{fill:${eaten}}100%{fill:${eaten}}}`;
+    }
+  }
+  const style = `<style>${cellRules}${snakeRules}</style>`;
 
-  // ---- cells (with eat animation for contributing days) ----
+  // ---- cells ----
   let cells = '';
   for (let w = 0; w < weeks; w += 1) {
     for (let d = 0; d < days; d += 1) {
       const cell = grid.weeks[w]?.[d];
       const level = cell?.level ?? 0;
       const color = levels[level];
-      const x = ox + w * PITCH;
-      const y = oy + d * PITCH;
+      const x = xOf(w);
+      const y = yOf(d);
       if (level > 0) {
-        const idx = indexOf.get(`${w}:${d}`);
-        const delay = idx === undefined ? 0 : (dist[idx] / totalDist) * lap;
+        const idx = indexOf.get(`${w}:${d}`) ?? 0;
         cells +=
-          `<rect x="${x}" y="${y}" width="${CELL}" height="${CELL}" rx="2" fill="${color}">` +
-          `<animate attributeName="fill" values="${color};${eaten};${eaten}" keyTimes="0;0.003;1" dur="${lap}s" begin="${delay.toFixed(2)}s" repeatCount="indefinite"/>` +
-          `</rect>`;
+          `<rect x="${x}" y="${y}" width="${CELL}" height="${CELL}" rx="2" fill="${color}" ` +
+          `style="animation:eat${idx} ${lap}s linear 0s infinite"/>`;
       } else {
         cells += `<rect x="${x}" y="${y}" width="${CELL}" height="${CELL}" rx="2" fill="${color}"/>`;
       }
     }
   }
 
-  // ---- snake: head + trailing body circles on the same motion path ----
-  const snakeColor = SNAKE_COLORS[theme.id];
-  const bodyCount = 10;
-  const spacing = 0.12;
+  // ---- snake: solid full-cell blocks, discrete one-cell spacing ----
+  const bodyColor = BODY_COLORS[theme.id];
+  const headColor = HEAD_COLORS[theme.id];
+  const eyeColor = EYE_COLORS[theme.id];
+
   let snake = '';
-  for (let i = bodyCount; i >= 1; i -= 1) {
-    const opacity = (0.3 + 0.6 * (i / bodyCount)).toFixed(2);
+  for (let k = BODY_SEGMENTS; k >= 1; k -= 1) {
+    const delay = -(((N - k) % N) / N) * lap; // phase shift: k cells behind the head
     snake +=
-      `<circle r="4.4" fill="${snakeColor}" opacity="${opacity}">` +
-      `<animateMotion dur="${lap}s" repeatCount="indefinite" begin="-${(i * spacing).toFixed(2)}s" path="${dPath}"/>` +
-      `</circle>`;
+      `<rect x="0" y="0" width="${CELL}" height="${CELL}" rx="2" fill="${bodyColor}" ` +
+      `style="animation:snakePath ${lap}s linear ${delay.toFixed(3)}s infinite"/>`;
   }
-  snake += `<circle r="4.9" fill="${snakeColor}"><animateMotion dur="${lap}s" repeatCount="indefinite" begin="0s" path="${dPath}"/></circle>`;
+  // head (drawn last, on top): slightly different shade + eyes
+  snake +=
+    `<g style="animation:snakePath ${lap}s linear 0s infinite">` +
+    `<rect x="0" y="0" width="${CELL}" height="${CELL}" rx="2" fill="${headColor}"/>` +
+    `<circle cx="3.4" cy="3.4" r="1.4" fill="${eyeColor}"/>` +
+    `<circle cx="6.6" cy="3.4" r="1.4" fill="${eyeColor}"/>` +
+    `</g>`;
 
   // ---- legend ----
   const legendStartX = PAD + 38;
@@ -139,6 +193,7 @@ export function renderSnakeCard(opts: SnakeCardOptions): string {
 
   const content = `
     ${cardFrame(theme, width, height)}
+    ${style}
     <text x="${PAD}" y="${PAD + 24}" font-size="17" font-weight="700" fill="${theme.title}">${escapeXml(username)}'s Contributions</text>
     <text x="${width - PAD}" y="${PAD + 24}" text-anchor="end" font-size="12" fill="${theme.subtext}">Last 365 days · ${formatNumber(grid.totalContributions)} total</text>
     ${cells}
