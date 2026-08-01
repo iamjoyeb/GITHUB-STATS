@@ -30,3 +30,10 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+shot.js
+.shot.js
+shot.html
+shot-dom.txt
+*.png
+*.svg
+!src/**
