@@ -1,0 +1,31 @@
+import { NextRequest } from 'next/server';
+import { fetchSnakeGrid } from '@/lib/github/snake';
+import { renderSnakeCard } from '@/lib/svg/snakeCard';
+import { renderErrorCard } from '@/lib/svg/errorCard';
+import { resolveTheme } from '@/lib/svg/themes';
+import { svgResponse } from '@/lib/response';
+import { cached, CACHE_TTL } from '@/lib/cache';
+import { clamp } from '@/lib/utils';
+
+export const dynamic = 'force-dynamic';
+
+export async function GET(request: NextRequest) {
+  const search = request.nextUrl.searchParams;
+  const username = search.get('username')?.trim();
+  const theme = resolveTheme(search.get('theme'));
+
+  if (!username) {
+    return svgResponse(renderErrorCard(theme, 'Missing required parameter: username'));
+  }
+
+  // seconds per full lap of the snake
+  const speed = clamp(parseInt(search.get('speed') ?? '15', 10) || 15, 6, 60);
+
+  try {
+    const grid = await cached(`snake:${username}`, CACHE_TTL, () => fetchSnakeGrid(username));
+    return svgResponse(renderSnakeCard({ username, theme, grid, speed }));
+  } catch (error) {
+    console.error(`[api/snake] failed for ${username}:`, error);
+    return svgResponse(renderErrorCard(theme));
+  }
+}
