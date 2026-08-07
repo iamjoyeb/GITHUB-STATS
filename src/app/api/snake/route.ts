@@ -20,10 +20,12 @@ export async function GET(request: NextRequest) {
 
   // seconds per full lap of the snake
   const speed = clamp(parseInt(search.get('speed') ?? '15', 10) || 15, 6, 60);
+  // how much to scale the whole card down/up (default 0.8)
+  const scale = clamp(parseFloat(search.get('scale') ?? '') || 0.8, 0.3, 1.5);
 
   try {
     const grid = await cached(`snake:${username}`, CACHE_TTL, () => fetchSnakeGrid(username));
-    return svgResponse(renderSnakeCard({ username, theme, grid, speed }));
+    return svgResponse(renderSnakeCard({ username, theme, grid, speed, scale }));
   } catch (error) {
     console.error(`[api/snake] failed for ${username}:`, error);
     return svgResponse(renderErrorCard(theme), 200, NO_STORE);

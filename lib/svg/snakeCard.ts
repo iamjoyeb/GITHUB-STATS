@@ -58,6 +58,8 @@ export interface SnakeCardOptions {
   grid: SnakeGrid;
   /** Seconds for one full lap of the snake. */
   speed: number;
+  /** 0.3..1.5 — how much to scale the whole snake card down/up. */
+  scale?: number;
 }
 
 const CELL = 10;
@@ -66,6 +68,9 @@ const GAP = PITCH - CELL;
 const PAD = 24;
 const HEADER_H = 40;
 const FOOTER_H = 30;
+
+/** Default scale of the whole snake card (compact by default; override via ?scale=). */
+const SNAKE_SCALE = 0.8;
 
 /** Starting snake length at the top of each lap (head + 3 tail blocks). */
 const BASE_LEN = 4;
@@ -142,6 +147,14 @@ export function renderSnakeCard(opts: SnakeCardOptions): string {
   const oy = PAD + HEADER_H;
   const xOf = (w: number) => ox + w * PITCH;
   const yOf = (d: number) => oy + d * PITCH;
+
+  // Shrink the whole card (cells, snake, header text and legend all scale
+  // together) so the snake reads as a compact card instead of a full-width
+  // block. The unscaled layout is kept for the animation math below, then
+  // everything is drawn inside a scaling <g> to hit the target size.
+  const scale = clamp(opts.scale ?? SNAKE_SCALE, 0.3, 1.5);
+  const outW = Math.round(width * scale);
+  const outH = Math.round(height * scale);
 
   // ---- visit order: the snake's path, re-derived for the visible width ----
   // Off-grid space: row -1 sits ABOVE the grid, row 7 BELOW it, columns
@@ -421,8 +434,9 @@ export function renderSnakeCard(opts: SnakeCardOptions): string {
     : weeks * 7;
 
   const content = `
-    ${cardFrame(theme, width, height)}
+    ${cardFrame(theme, outW, outH)}
     ${style}
+    <g transform="scale(${scale})">
     <text x="${PAD}" y="${PAD + 24}" font-size="17" font-weight="700" fill="${theme.title}">${escapeXml(username)}'s Contributions</text>
     <text x="${width - PAD}" y="${PAD + 24}" text-anchor="end" font-size="12" fill="${theme.subtext}">Last ${spanDays} days · ${formatNumber(grid.totalContributions)} total</text>
     ${cells}
@@ -430,7 +444,8 @@ export function renderSnakeCard(opts: SnakeCardOptions): string {
     <text x="${PAD}" y="${footY}" font-size="11" fill="${theme.subtext}">Less</text>
     ${legend}
     <text x="${moreX}" y="${footY}" font-size="11" fill="${theme.subtext}">More</text>
+    </g>
   `;
 
-  return svgDocument(width, height, content, `${username}'s contribution snake`);
+  return svgDocument(outW, outH, content, `${username}'s contribution snake`);
 }
