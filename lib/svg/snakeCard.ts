@@ -118,8 +118,7 @@ export function renderSnakeCard(opts: SnakeCardOptions): string {
   // Always render the FULL year — matching GitHub's native contribution
   // calendar exactly (empty leading months included, the real activity shown
   // as a cluster wherever it falls). No auto-cropping: the snake path and card
-  // width are derived from the full 52-53 week grid, which is exactly the
-  // width the classic snk path was designed for.
+  // width are derived from the full 52-53 week grid.
   const visible = allWeeks;
 
   const weeks = visible.length;
