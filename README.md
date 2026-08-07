@@ -162,15 +162,17 @@ https://your-app.vercel.app/api/snake?username=octocat&theme=dark&speed=20&scale
 > widths are safe.
 
 ```html
-<img width="495" src="https://your-app.vercel.app/api/stats?username=octocat&theme=dark" />
-<img width="495" src="https://your-app.vercel.app/api/top-langs?username=octocat&theme=dark" />
+<img width="470" src="https://your-app.vercel.app/api/stats?username=octocat&theme=dark" />
+<img width="380" src="https://your-app.vercel.app/api/top-langs?username=octocat&theme=dark" />
 <img width="440" src="https://your-app.vercel.app/api/streak?username=octocat&theme=dark" />
 <img width="760" src="https://your-app.vercel.app/api/activity-graph?username=octocat&theme=dark&days=90" />
-<img width="700" src="https://your-app.vercel.app/api/trophy?username=octocat&theme=dark&column=6" />
-<img width="670" src="https://your-app.vercel.app/api/snake?username=octocat&theme=dark&speed=20&scale=0.8" />
+<img width="900" src="https://your-app.vercel.app/api/trophy?username=octocat&theme=dark&column=6" />
+<img width="540" src="https://your-app.vercel.app/api/snake?username=octocat&theme=dark&speed=20&scale=0.8" />
 ```
 
-(Snake is width ~670 at `scale=1`, ~536 at the default `scale=0.8` — use 536 if you keep the default.)
+(Widths above are each card's actual design width: stats 470, top-langs 380,
+streak 440, activity-graph 760, trophy 900 at `column=6` (PAD*2 + cols*132 +
+(cols-1)*12), snake 540 at the default `scale=0.8`.)
 
 ---
 
