@@ -137,9 +137,11 @@ https://your-app.vercel.app/api/trophy?username=octocat&theme=dark&column=3
 
 ### `/api/snake`
 
-Animated SVG "snake" that eats its way through the contribution calendar grid (last 365 days),
-in the style of Platane/snk. Uses pure CSS keyframe animation (`translate` + `fill` keyframes), so it
-animates in a plain `<img>` tag and inside GitHub READMEs.
+Animated SVG "snake" that eats its way through the contribution calendar grid (last 365 days).
+The snake does a full-coverage boustrophedon (lawnmower) sweep — alternating up/down each
+column — so **every** contribution cell is visited and flipped to the blocked/"eaten" color each
+lap. Uses pure CSS keyframe animation (`translate` + `fill` keyframes), so it animates in a plain
+`<img>` tag and inside GitHub READMEs.
 
 | Param      | Default | Description                                  |
 | ---------- | ------- | -------------------------------------------- |

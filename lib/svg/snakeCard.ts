@@ -1,13 +1,14 @@
 /**
  * SVG renderer for /api/snake — an animated contribution-grid snake.
  *
- * Pure CSS keyframes (no SMIL). The head follows the exact fixed path of the
- * classic Platane/snk contribution-grid snake (extracted from its keyframes):
- * it drops in from ABOVE the top-left corner, sweeps right along the top row,
- * zigzags down the right edge (rounding the grid corners just outside it),
- * glides diagonally back across the grid, zigzags up through the middle-left
- * and exits above the top row, looping seamlessly. The path moves in all four
- * directions at a uniform one-cell-per-step rate and is fully deterministic.
+ * Pure CSS keyframes (no SMIL). The head performs a FULL-COVERAGE serpentine
+ * (boustrophedon / "lawnmower") sweep of the contribution grid: it drops in
+ * above the top-left corner, sweeps DOWN column 0, steps right, sweeps UP
+ * column 1, steps right, sweeps DOWN column 2, and so on — alternating
+ * direction per column — until every single cell has been visited, then
+ * returns above the grid to the start cell, looping seamlessly. Because the
+ * path visits every cell, every contribution cell flips to the "eaten" color
+ * exactly when the head reaches it, at a uniform one-cell-per-step rate.
  *
  * STATIC LAYOUT: the grid under the snake mirrors GitHub's native profile
  * contribution calendar — roughly square ~11px cells with ~3px gaps, a row of
@@ -17,17 +18,14 @@
  * "Less … More" legend on the right.
  *
  * FULL-YEAR: the grid is always the full 52-53 week contribution window
- * (empty leading months included, matching GitHub's native calendar), so the
- * 52-week snake path below is byte-identical to the classic snk path. (The
- * renderer still guards very narrow grids with a full-perimeter fallback, but
- * that codepath is never exercised now that the year is never cropped.)
+ * (empty leading months included, matching GitHub's native calendar), and the
+ * sweep covers every one of those weeks, so the whole year gets eaten.
  *
  * GROWTH: each lap the snake starts with exactly 4 base segments (head + 3
  * body blocks, parked at the classic snk start pose (0..3,-1) above the
  * top-left corner with zero extra CSS) and grows by exactly 2 segments for
  * every contributing cell the head passes (empty cells add nothing), capped at
- * MAX_LEN total segments (16 on the full-width grid, less where the path
- * self-revisits more tightly). Each grown segment is hidden (opacity 0) until
+ * MAX_LEN total segments (16). Each grown segment is hidden (opacity 0) until
  * its birth cell in the lap, fades in over a short window, then trails k cells
  * behind the head. Near the loop point every grown segment fades back out, so
  * each lap restarts from the base length. Movement stays fixed — only the
@@ -79,12 +77,11 @@ const WEEKDAYS = [
 /** Starting snake length at the top of each lap (head + 3 tail blocks). */
 const BASE_LEN = 4;
 /**
- * Maximum total snake length (head + body) on the full-width grid — growth
- * stops at this cap. The snk path revisits the right-edge cells (e.g. (52,6)
- * at indices 63 and 79, only 16 steps apart), so a snake longer than the
- * tightest revisit gap would overlap itself (the head riding its own tail).
- * 16 = that gap. Narrower cropped grids can have tighter revisit gaps;
- * renderSnakeCard re-derives the actual cap from the generated path.
+ * Maximum total snake length (head + body). The snake grows by 2 segments per
+ * contributing cell the head passes, capped here so it never grows into a
+ * full-grid-length monster — 16 reads as a compact, readable snake. The
+ * full-coverage sweep below never revisits a cell (minGap == N), so the cap is
+ * always 16; the renderer still re-derives it defensively from the path.
  */
 const MAX_LEN = 16;
 /** Length of the eat/grow transitions, in percent of one lap. */
@@ -205,63 +202,45 @@ export function renderSnakeCard(opts: SnakeCardOptions): string {
       `<text x="${ox - 8}" y="${oy + d * PITCH + CELL / 2 + 3}" text-anchor="end" font-size="10" fill="${theme.subtext}">${label}</text>`
   ).join('');
 
-  // ---- visit order: the snake's path, re-derived for the visible width ----
-  // Off-grid space: row -1 sits ABOVE the grid, row 7 BELOW it, columns
-  // `weeks`/`weeks+1` to the RIGHT of it. For grids of 11+ columns the path is
-  // the classic Platane/snk snake (for the full 52-week grid this reproduces
-  // it EXACTLY, so dense users see no change): a closed loop sweeping the top
-  // row right, zigzagging down the right edge, back along the bottom (the snk
-  // return) up through the left-middle, then returning above the top row.
-  // Very narrow cropped grids (< 11 columns) use a full-perimeter loop so the
-  // snake stays inside the visible columns.
+  // ---- visit order: the snake's path, FULL-COVERAGE serpentine sweep ----
+  // The classic Platane/snk loop is a decorative path — it covers the top row,
+  // a short right-edge zigzag, the bottom row, and a narrow detour through
+  // the middle columns — so the vast majority of interior cells (Mon-Fri,
+  // across most columns) are never on it, and their contribution cells keep
+  // their static color forever (they never flip to the eaten color). This
+  // build replaces it with a boustrophedon (lawnmower) sweep that visits EVERY
+  // cell of the grid, so every contribution cell is eaten within one lap:
+  // drop in above the top-left (row -1), sweep DOWN column 0, step right into
+  // column 1, sweep UP column 1, step right into column 2, sweep DOWN
+  // column 2, … alternating direction per column. After the last column,
+  // return to the start along off-grid row -1 above the grid, so the loop
+  // closes with a seamless slide (order[0] = (0,-1) is reached at exactly
+  // 100%, no hold). Works for any grid width down to a single column, so the
+  // old narrow-grid perimeter fallback is no longer needed.
   const order: { w: number; d: number }[] = [{ w: 0, d: -1 }];
   {
-    const snk: Run[] = [
-      { x: 0, y: -1, dx: 0, dy: 1, n: 1 },
-      { x: 0, y: 0, dx: 1, dy: 0, n: weeks - 1 },
-      { x: weeks - 1, y: 0, dx: 0, dy: 1, n: 4 },
-      { x: weeks - 1, y: 4, dx: -1, dy: 0, n: 1 },
-      { x: weeks - 2, y: 4, dx: 0, dy: 1, n: 3 }, // down, rounding the bottom corner
-      { x: weeks - 2, y: 7, dx: 1, dy: 0, n: 2 }, // right, just below the grid
-      { x: weeks, y: 7, dx: 0, dy: -1, n: 1 }, // up
-      { x: weeks, y: 6, dx: 1, dy: 0, n: 1 }, // right, just outside the grid
-      { x: weeks + 1, y: 6, dx: 0, dy: -1, n: 2 }, // up
-      { x: weeks + 1, y: 4, dx: -1, dy: 0, n: 1 }, // left
-      { x: weeks, y: 4, dx: 0, dy: -1, n: 4 }, // up the right edge
-      { x: weeks, y: 0, dx: -1, dy: 0, n: 1 },
-      { x: weeks - 1, y: 0, dx: 0, dy: 1, n: 5 },
-      { x: weeks - 1, y: 5, dx: 1, dy: 0, n: 1 },
-      { x: weeks, y: 5, dx: 0, dy: 1, n: 1 },
-      { x: weeks, y: 6, dx: -1, dy: 0, n: weeks - 11 },
-      { x: 11, y: 6, dx: 0, dy: -1, n: 3 },
-      { x: 11, y: 3, dx: -1, dy: 0, n: 2 },
-      { x: 9, y: 3, dx: 0, dy: -1, n: 2 },
-      { x: 9, y: 1, dx: -1, dy: 0, n: 2 },
-      { x: 7, y: 1, dx: 0, dy: -1, n: 1 },
-      { x: 7, y: 0, dx: -1, dy: 0, n: 2 },
-      { x: 5, y: 0, dx: 0, dy: -1, n: 1 },
-      { x: 5, y: -1, dx: -1, dy: 0, n: 4 },
+    const runs: Run[] = [
+      { x: 0, y: -1, dx: 0, dy: 1, n: 1 }, // drop in above the top-left corner
     ];
-    const perimeter: Run[] = [
-      { x: 0, y: -1, dx: 0, dy: 1, n: 1 },
-      { x: 0, y: 0, dx: 1, dy: 0, n: weeks - 1 },
-      { x: weeks - 1, y: 0, dx: 0, dy: 1, n: 4 },
-      { x: weeks - 1, y: 4, dx: -1, dy: 0, n: 1 },
-      { x: weeks - 2, y: 4, dx: 0, dy: 1, n: 3 },
-      { x: weeks - 2, y: 7, dx: 1, dy: 0, n: 2 },
-      { x: weeks, y: 7, dx: 0, dy: -1, n: 1 },
-      { x: weeks, y: 6, dx: 1, dy: 0, n: 1 },
-      { x: weeks + 1, y: 6, dx: 0, dy: -1, n: 2 },
-      { x: weeks + 1, y: 4, dx: -1, dy: 0, n: 1 },
-      { x: weeks, y: 4, dx: 0, dy: -1, n: 4 },
-      { x: weeks, y: 0, dx: -1, dy: 0, n: 1 },
-      { x: weeks - 1, y: 0, dx: 0, dy: 1, n: 5 },
-      { x: weeks - 1, y: 5, dx: 1, dy: 0, n: 1 },
-      { x: weeks, y: 5, dx: 0, dy: 1, n: 1 },
-      { x: weeks, y: 6, dx: -1, dy: 0, n: weeks },
-      { x: 0, y: 6, dx: 0, dy: -1, n: 6 },
-    ];
-    const runs = weeks >= 11 ? snk : perimeter;
+    for (let c = 0; c < weeks; c += 1) {
+      const down = c % 2 === 0; // even columns sweep down, odd columns sweep up
+      // sweep the whole column (7 cells = 6 steps)
+      runs.push({ x: c, y: down ? 0 : 6, dx: 0, dy: down ? 1 : -1, n: 6 });
+      if (c < weeks - 1) {
+        runs.push({ x: c, y: down ? 6 : 0, dx: 1, dy: 0, n: 1 }); // step right
+      }
+    }
+    // return above the grid: whichever side the sweep ended on, come out to
+    // off-grid column `weeks`, climb to row -1, then head left to (1,-1) — one
+    // step short of the start cell (0,-1), reached at exactly 100% (no hold).
+    if (weeks % 2 === 0) {
+      runs.push({ x: weeks - 1, y: 0, dx: 1, dy: 0, n: 1 }); // to (weeks,0)
+      runs.push({ x: weeks, y: 0, dx: 0, dy: -1, n: 1 }); // up to (weeks,-1)
+    } else {
+      runs.push({ x: weeks - 1, y: 6, dx: 1, dy: 0, n: 1 }); // to (weeks,6)
+      runs.push({ x: weeks, y: 6, dx: 0, dy: -1, n: 7 }); // climb to (weeks,-1)
+    }
+    runs.push({ x: weeks, y: -1, dx: -1, dy: 0, n: weeks - 1 }); // left to (1,-1)
     for (const r of runs) {
       for (let j = 1; j <= r.n; j += 1) {
         order.push({ w: r.x + r.dx * j, d: r.y + r.dy * j });
@@ -270,8 +249,12 @@ export function renderSnakeCard(opts: SnakeCardOptions): string {
   }
 
   const N = order.length;
+  // one full sweep still takes `speed` seconds regardless of N — all fractions
+  // and timings below are normalized by N, so the lap duration is unchanged.
   const lap = clamp(speed, 6, 60);
-  // The snake must never be longer than the tightest revisit gap on the path.
+  // Defensive cap: the snake must never be longer than the tightest revisit
+  // gap on the path or it would ride its own tail. The full-coverage sweep
+  // never revisits a cell, so minGap == N and maxLen stays at MAX_LEN.
   let minGap = N;
   {
     const lastSeen = new Map<string, number>();
