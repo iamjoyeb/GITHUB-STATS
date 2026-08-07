@@ -126,7 +126,14 @@ export function renderSnakeCard(opts: SnakeCardOptions): string {
   const visible = allWeeks;
 
   const weeks = visible.length;
-  const days = visible[0]?.length ?? 7;
+  // A week is ALWAYS 7 days (Sunday-Saturday) — a calendar constant. GitHub's
+  // contributionCalendar aligns its weeks Sun-Sat, but a 365-day window rarely
+  // starts on a Sunday, so the OLDEST/leftmost week is often partial (as few
+  // as 1-2 days). We must NOT infer the row count from `visible[0]` — a short
+  // first week would silently cap every column to that few rows. The optional
+  // chaining below (`visible[w]?.[d]`) safely falls back to an empty, level-0
+  // cell when a partial week lacks day index `d`.
+  const days = 7;
   const gridW = weeks * PITCH - GAP;
   const gridH = days * PITCH - GAP;
   const ox = PAD + DAYS_W; // left edge of the grid (past the weekday labels)
