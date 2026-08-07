@@ -69,10 +69,11 @@ const DAYS_W = 34; // left gutter that holds the "Mon/Wed/Fri" weekday labels
 const SNAKE_SCALE = 1;
 /** Baseline snake pace (path steps per second). The old loop path over a full
  * 52-53 week grid was ~260 steps and the default speed=15s lap, i.e. ~17.3
- * cells/s. The full-coverage sweep is much longer (≈ weeks*7 steps), so we
- * derive the lap from N against this constant to keep the same cells/sec —
- * the `speed` query param stays a multiplier on that base pace. */
-const REFERENCE_STEPS_PER_SEC = 260 / 15;
+ * cells/s — tuned down ~25% to ~13 cells/s so the full-coverage sweep reads as
+ * relaxed instead of fast-forward. The lap is derived from N against this
+ * constant, so the same cells/sec holds for any grid size; the `speed` query
+ * param stays a multiplier on that base pace. */
+const REFERENCE_STEPS_PER_SEC = 260 / 20;
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const WEEKDAYS = [
