@@ -7,7 +7,7 @@ Next.js (App Router) backend — a drop-in replacement for third-party badge ser
 - ✅ No frontend needed — every endpoint returns `Content-Type: image/svg+xml`
 - ✅ Deployable to Vercel as serverless functions (zero config)
 - ✅ Uses the GitHub **GraphQL** API (contribution data) and **REST** API (repos / languages)
-- ✅ 5-minute cache on every response (`Cache-Control: public, max-age=300, s-maxage=300, stale-while-revalidate`)
+- ✅ 10-minute cache on every response (`Cache-Control: public, max-age=600, s-maxage=600, stale-while-revalidate`)
 - ✅ Graceful fallback SVG (`Unable to load stats`) when the API fails or the token is invalid — never a 500, and errors are never cached
 - ✅ Light + dark themes (dark matches GitHub's palette: bg `#0d1117`, accent `#58a6ff`, text `#8b949e`)
 - ✅ Data fetching (`lib/github/*`) is separated from SVG rendering (`lib/svg/*`)
@@ -54,7 +54,7 @@ Test an endpoint: http://localhost:3000/api/stats?username=octocat&theme=dark
 ## 2. Endpoints
 
 All endpoints accept `?username=...` and `?theme=dark|light` (`github-dark` / `github_light` etc.
-also work; anything without "light" falls back to dark). Success responses are cached for 5 minutes;
+also work; anything without "light" falls back to dark). Success responses are cached for 10 minutes;
 
 ### `/api/stats`
 
@@ -138,31 +138,39 @@ https://your-app.vercel.app/api/trophy?username=octocat&theme=dark&column=3
 ### `/api/snake`
 
 Animated SVG "snake" that eats its way through the contribution calendar grid (last 365 days),
-in the style of Platane/snk. Uses SMIL animation (`animateMotion` + `animate`), so it animates in
-a plain `<img>` tag and inside GitHub READMEs.
+in the style of Platane/snk. Uses pure CSS keyframe animation (`translate` + `fill` keyframes), so it
+animates in a plain `<img>` tag and inside GitHub READMEs.
 
 | Param      | Default | Description                                  |
 | ---------- | ------- | -------------------------------------------- |
 | `username` | —       | **required**                                 |
 | `theme`    | `dark`  | `dark` or `light`                            |
 | `speed`    | `15`    | seconds for one full lap (6–60)              |
+| `scale`    | `0.8`   | whole-card scale (0.3–1.5; 1 = full size)    |
 
 ```
-https://your-app.vercel.app/api/snake?username=octocat&theme=dark&speed=20
+https://your-app.vercel.app/api/snake?username=octocat&theme=dark&speed=20&scale=0.8
 ```
 
 ---
 
 ## 3. Example usage in a profile README
 
-```md
-![GitHub Stats](https://your-app.vercel.app/api/stats?username=octocat&theme=dark)
-![Top Languages](https://your-app.vercel.app/api/top-langs?username=octocat&theme=dark)
-![Streak](https://your-app.vercel.app/api/streak?username=octocat&theme=dark)
-![Activity Graph](https://your-app.vercel.app/api/activity-graph?username=octocat&theme=dark&days=90)
-![Trophies](https://your-app.vercel.app/api/trophy?username=octocat&theme=dark&column=3)
-![Snake](https://your-app.vercel.app/api/snake?username=octocat&theme=dark&speed=20)
+> ⚠️ Always give each `<img>` a fixed pixel `width` matching the card's design size.
+> Without one (or with `width="100%"`), GitHub can stretch the SVG to fill the
+> content column. GitHub's markdown still shrinks images on mobile, so fixed
+> widths are safe.
+
+```html
+<img width="495" src="https://your-app.vercel.app/api/stats?username=octocat&theme=dark" />
+<img width="495" src="https://your-app.vercel.app/api/top-langs?username=octocat&theme=dark" />
+<img width="440" src="https://your-app.vercel.app/api/streak?username=octocat&theme=dark" />
+<img width="760" src="https://your-app.vercel.app/api/activity-graph?username=octocat&theme=dark&days=90" />
+<img width="700" src="https://your-app.vercel.app/api/trophy?username=octocat&theme=dark&column=6" />
+<img width="670" src="https://your-app.vercel.app/api/snake?username=octocat&theme=dark&speed=20&scale=0.8" />
 ```
+
+(Snake is width ~670 at `scale=1`, ~536 at the default `scale=0.8` — use 536 if you keep the default.)
 
 ---
 
@@ -208,7 +216,7 @@ https://your-app.vercel.app/api/snake?username=octocat&theme=dark&speed=20
 
 ## 5. Notes & rate limits
 
-- Every success response is cached for 5 minutes (`s-maxage=300`), which keeps GitHub API usage low:
+- Every success response is cached for 10 minutes (`s-maxage=600`), which keeps GitHub API usage low:
   at most ~12 requests per user per hour (or 1 fan-out of repo-language calls for `/api/top-langs`).
 - Error/fallback responses use `Cache-Control: no-store`, so a transient GitHub API failure
   (e.g. rate limit) never pins an error card on the CDN/browser for long.
