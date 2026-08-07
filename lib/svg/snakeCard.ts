@@ -1,15 +1,16 @@
 /**
  * SVG renderer for /api/snake — an animated contribution-grid snake.
  *
- * Pure CSS keyframes (no SMIL). The head performs a FULL-COVERAGE serpentine
- * (boustrophedon / "lawnmower") sweep of the contribution grid, starting at
- * the LEFTMOST (OLDEST) week: it drops in above the top-left, sweeps DOWN
- * column 0, steps right, sweeps UP column 1, steps right, sweeps DOWN
- * column 2, and so on — alternating direction per column — until every cell
- * has been visited at the right edge, then returns above the grid to the
- * start cell on the LEFT, looping seamlessly. Because the path visits every
- * cell, every contribution cell flips to the "eaten" color exactly when the
- * head reaches it at a uniform, relaxed one-cell-per-step pace.
+ * Pure CSS keyframes (no SMIL). The head follows a FULL-COVERAGE path through
+ * the contribution grid: every cell of the full-year (52-53 weeks x 7 rows) is
+ * visited exactly once per lap, so every contribution cell gets eaten, but the
+ * path is NOT a fixed, mechanical sweep. It is a RANDOMIZED Hamiltonian path
+ * over the grid (seeded from the username + today's UTC date, so it is stable
+ * within a day and different every day). The head drops in above the top-RIGHT
+ * (NEWEST) week, winds through every cell exactly once, exits off the top of
+ * the grid, and returns along row -1 to the start, closing the loop seamlessly.
+ * Because the path visits every cell, every contribution cell flips to the
+ * "eaten" color exactly when the head reaches it at a uniform, relaxed pace.
  *
  * STATIC LAYOUT: the grid under the snake mirrors GitHub's native profile
  * contribution calendar — roughly square ~11px cells with ~3px gaps, a row of
@@ -23,8 +24,8 @@
  * sweep covers every one of those weeks, so the whole year gets eaten.
  *
  * GROWTH: each lap the snake starts with exactly 4 base segments (head + 3
- * body blocks, parked at (0..3,-1) above the top-left corner (trailing to the
- * right, with zero extra CSS) and grows by exactly 2 segments for
+ * body blocks, parked above the top-RIGHT corner (row -1, trailing off to the
+ * left, with zero extra CSS) and grows by exactly 2 segments for
  * every contributing cell the head passes (empty cells add nothing), capped at
  * MAX_LEN total segments (16). Each grown segment is hidden (opacity 0) until
  * its birth cell in the lap, fades in over a short window, then trails k cells
@@ -109,6 +110,149 @@ const BODY_COLORS: Record<'dark' | 'light', string> = { dark: '#1f883d', light: 
 const EYE_COLORS: Record<'dark' | 'light', string> = { dark: '#0d1117', light: '#ffffff' };
 
 type Run = { x: number; y: number; dx: number; dy: number; n: number };
+
+type Cell = { w: number; d: number };
+
+/** How many fresh randomized searches to try before falling back to the sweep. */
+const MAX_PATH_ATTEMPTS = 50;
+/** Max DFS steps (backtracking iterations) per search attempt. */
+const PATH_STEP_BUDGET = 20_000;
+
+/** FNV-1a string hash -> a 32-bit seed for the PRNG. */
+function hashString(s: string): number {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < s.length; i += 1) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+/** mulberry32 — a tiny deterministic PRNG (no new dependency). */
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Randomized Hamiltonian path over the grid (weeks x days cells), built by
+ * backtracking DFS. It starts at (startW, 0) and visits every cell exactly
+ * once; the ENDPOINT is left arbitrary here — the caller checks whether it sits
+ * on a border it can route back off the grid and re-runs if not (see below).
+ * Neighbors are tried in Warnsdorff order (fewest onward options first) with
+ * the seeded PRNG only breaking ties, and we backtrack on dead ends. This keeps
+ * a search to a few hundred steps on a real rectangle (a naive no-heuristic
+ * DFS would balloon), so a handful of retries costs a few milliseconds.
+ * `stepBudget` hard-caps each attempt so a render can never stall; returns null
+ * if an attempt exceeds the budget.
+ */
+function findHamiltonianPath(
+  weeks: number,
+  days: number,
+  startW: number,
+  rand: () => number,
+  stepBudget: number
+): Cell[] | null {
+  const total = weeks * days;
+  const idx = (w: number, d: number) => w * days + d;
+  const visited = new Uint8Array(total);
+  const path: Cell[] = [{ w: startW, d: 0 }];
+  visited[idx(startW, 0)] = 1;
+  let steps = 0;
+  const dirs: [number, number][] = [
+    [0, -1], // north
+    [0, 1], // south
+    [-1, 0], // west
+    [1, 0], // east
+  ];
+
+  const dfs = (): boolean => {
+    if (++steps > stepBudget) return false;
+    const cur = path[path.length - 1];
+    const len = path.length;
+    if (len === total) {
+      // complete — a full-coverage path; endpoint validity is the caller's job
+      return true;
+    }
+    // unvisited neighbors in randomized order
+    const moves = [0, 1, 2, 3];
+    for (let i = moves.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(rand() * (i + 1));
+      const t = moves[i];
+      moves[i] = moves[j];
+      moves[j] = t;
+    }
+    const cands: Cell[] = [];
+    for (const m of moves) {
+      const [dx, dy] = dirs[m];
+      const nw = cur.w + dx;
+      const nd = cur.d + dy;
+      if (nw >= 0 && nw < weeks && nd >= 0 && nd < days && !visited[idx(nw, nd)]) {
+        cands.push({ w: nw, d: nd });
+      }
+    }
+    const degree = (c: Cell): number => {
+      let n = 0;
+      if (c.w > 0 && !visited[idx(c.w - 1, c.d)]) n += 1;
+      if (c.w < weeks - 1 && !visited[idx(c.w + 1, c.d)]) n += 1;
+      if (c.d > 0 && !visited[idx(c.w, c.d - 1)]) n += 1;
+      if (c.d < days - 1 && !visited[idx(c.w, c.d + 1)]) n += 1;
+      return n;
+    };
+    // Warnsdorff: prefer neighbors with the fewest onward options (stable sort
+    // keeps the earlier randomized tie order).
+    cands.sort((a, b) => degree(a) - degree(b));
+    for (const c of cands) {
+      visited[idx(c.w, c.d)] = 1;
+      path.push(c);
+      if (dfs()) return true;
+      path.pop();
+      visited[idx(c.w, c.d)] = 0;
+    }
+    return false;
+  };
+
+  return dfs() ? path : null;
+}
+
+/**
+ * Deterministic boustrophedon (lawnmower) sweep — the FALLBACK path used only
+ * when the randomized Hamiltonian search fails to finish in time (rare/never
+ * on a real rectangle). Starts at the top-right (newest) week, sweeps column
+ * by column leftwards, and returns to the start along off-grid row -1.
+ */
+function boustrophedonFallback(weeks: number, days: number): Cell[] {
+  const startW = weeks - 1;
+  const lastD = days - 1;
+  const order: Cell[] = [{ w: startW, d: -1 }];
+  const runs: Run[] = [{ x: startW, y: -1, dx: 0, dy: 1, n: 1 }]; // drop in top-RIGHT
+  for (let i = 0; i < weeks; i += 1) {
+    const c = startW - i;
+    const down = i % 2 === 0;
+    runs.push({ x: c, y: down ? 0 : lastD, dx: 0, dy: down ? 1 : -1, n: lastD });
+    if (i < weeks - 1) runs.push({ x: c, y: down ? lastD : 0, dx: -1, dy: 0, n: 1 });
+  }
+  if (weeks % 2 === 0) {
+    runs.push({ x: 0, y: 0, dx: 0, dy: -1, n: 1 }); // up to (0,-1)
+    runs.push({ x: 0, y: -1, dx: 1, dy: 0, n: weeks - 2 }); // right to (weeks-2,-1)
+  } else {
+    runs.push({ x: 0, y: lastD, dx: -1, dy: 0, n: 1 }); // out to (-1,lastD)
+    runs.push({ x: -1, y: lastD, dx: 0, dy: -1, n: days }); // climb to (-1,-1)
+    runs.push({ x: -1, y: -1, dx: 1, dy: 0, n: weeks - 1 }); // right to (weeks-2,-1)
+  }
+  for (const r of runs) {
+    for (let j = 1; j <= r.n; j += 1) {
+      order.push({ w: r.x + r.dx * j, d: r.y + r.dy * j });
+    }
+  }
+  return order;
+}
 
 export function renderSnakeCard(opts: SnakeCardOptions): string {
   const { username, theme, grid, speed } = opts;
@@ -209,50 +353,57 @@ export function renderSnakeCard(opts: SnakeCardOptions): string {
       `<text x="${ox - 8}" y="${oy + d * PITCH + CELL / 2 + 3}" text-anchor="end" font-size="10" fill="${theme.subtext}">${label}</text>`
   ).join('');
 
-  // ---- visit order: the snake's path, FULL-COVERAGE serpentine sweep (LEFT-to-RIGHT) ----
-  // The classic Platane/snk loop traced only a decorative top-row / right-edge
-  // zigzag / bottom-row / middle-detour path, so most interior cells (Mon-Fri
-  // across most columns) were never on it and kept their static color forever.
-  // This build replaces it with a boustrophedon (lawnmower) sweep that visits
-  // EVERY cell, starting at the LEFT edge (the OLDEST week): drop in above the
-  // top-left (row -1), sweep DOWN column 0, step right, sweep UP column 1,
-  // step right, sweep DOWN column 2, … alternating direction, all the way to
-  // the NEWEST (rightmost) week, then return to the start above the grid along
-  // off-grid row -1, so the loop closes with a seamless slide: the head only
-  // comes back to the LEFT side at exactly 100% of the lap (order[0] = (0,-1),
-  // no hold) — it starts on the left and stops on the left after one full
-  // round. Works for any grid width down to a single column.
-  const order: { w: number; d: number }[] = [{ w: 0, d: -1 }];
-  {
-    const runs: Run[] = [
-      { x: 0, y: -1, dx: 0, dy: 1, n: 1 }, // drop in above the leftmost (oldest) column
-    ];
-    for (let c = 0; c < weeks; c += 1) {
-      const down = c % 2 === 0; // even columns sweep down, odd columns sweep up
-      runs.push({ x: c, y: down ? 0 : 6, dx: 0, dy: down ? 1 : -1, n: 6 }); // sweep the column
-      if (c < weeks - 1) {
-        runs.push({ x: c, y: down ? 6 : 0, dx: 1, dy: 0, n: 1 }); // step right
-      }
-    }
-    // return to the start (top-left) across off-grid row -1: climb out past the
-    // right edge of the grid, then head left along row -1 to (1,-1) — one step
-    // short of the start cell (0,-1), reached at exactly 100% (no hold).
-    if (weeks % 2 === 0) {
-      // sweep ended at (weeks-1,0) (last column swept up)
-      runs.push({ x: weeks - 1, y: 0, dx: 1, dy: 0, n: 1 }); // to (weeks,0)
-      runs.push({ x: weeks, y: 0, dx: 0, dy: -1, n: 1 }); // up to (weeks,-1)
+  // ---- visit order: FULL-COVERAGE, randomized Hamiltonian path (starts top-right) ----
+  // A lawnmower sweep is deterministic and looks the same every time the card
+  // renders. Here we generate a randomized Hamiltonian path over the grid graph
+  // (weeks x days orthogonally-adjacent cells) with randomized backtracking DFS
+  // — so the snake winds through the year looking organic while STILL visiting
+  // every single cell exactly once per lap (that's what makes every contribution
+  // cell get eaten). The randomness is seeded from `username` + today's UTC
+  // date, so the path is stable within a day / cache window but different daily.
+  //
+  // The head always starts at the RIGHTMOST (NEWEST) week, ends the grid sweep
+  // on a border it can route back off (top row, or the left/right edge columns),
+  // then climbs along off-grid row -1 / the edges and returns to the start, so
+  // the loop is a closed seamless slide (order[0] = (weeks-1,-1) is reached at
+  // exactly 100%; no teleport, no hold). If the search can't find a usable end
+  // within the budget we fall back to the deterministic boustrophedon sweep.
+  const startW = weeks - 1; // the rightmost (newest) column
+  const totalCells = weeks * days;
+  const exitParity = totalCells % 2 === 0 ? 1 - (startW % 2) : startW % 2;
+  // A Hamiltonian path's endpoints have forced checkerboard colors (equal when
+  // the cell count is odd, opposite when even). To close the loop we need the
+  // last grid cell on a border we can escape over without crossing another
+  // cell: the top row (leave up), or the left/right edge columns (leave out),
+  // AND with the color `exitParity`. We roll the fast (unconstrained) DFS and
+  // re-roll until it lands on such a cell — a few rolls are a few milliseconds.
+  const onRoutableBorder = (w: number, d: number) => d === 0 || w === 0 || w === startW;
+  const rand = mulberry32(hashString(`${username}:${new Date().toISOString().slice(0, 10)}`));
+  let order: Cell[] | null = null;
+  for (let attempt = 0; attempt < MAX_PATH_ATTEMPTS && order === null; attempt += 1) {
+    const gridPath = findHamiltonianPath(weeks, days, startW, rand, PATH_STEP_BUDGET);
+    if (!gridPath) continue;
+    const { w: exitW, d: exitD } = gridPath[gridPath.length - 1];
+    if ((exitW + exitD) % 2 !== exitParity || !onRoutableBorder(exitW, exitD)) continue;
+    order = [{ w: startW, d: -1 }];
+    for (const c of gridPath) order.push(c);
+    if (exitD === 0) {
+      // top edge: climb out, then run right along row -1 to (startW-1,-1)
+      order.push({ w: exitW, d: -1 });
+      for (let w = exitW + 1; w <= startW - 1; w += 1) order.push({ w, d: -1 });
+    } else if (exitW === 0) {
+      // left edge: step out to column -1, climb it, then run right on row -1
+      order.push({ w: -1, d: exitD });
+      for (let d = exitD - 1; d >= -1; d -= 1) order.push({ w: -1, d });
+      for (let w = 0; w <= startW - 1; w += 1) order.push({ w, d: -1 });
     } else {
-      // sweep ended at (weeks-1,6) (last column swept down)
-      runs.push({ x: weeks - 1, y: 6, dx: 1, dy: 0, n: 1 }); // to (weeks,6)
-      runs.push({ x: weeks, y: 6, dx: 0, dy: -1, n: 7 }); // climb to (weeks,-1)
-    }
-    runs.push({ x: weeks, y: -1, dx: -1, dy: 0, n: weeks - 1 }); // left on row -1 to (1,-1)
-    for (const r of runs) {
-      for (let j = 1; j <= r.n; j += 1) {
-        order.push({ w: r.x + r.dx * j, d: r.y + r.dy * j });
-      }
+      // right edge: step out to column startW+1, climb it to row -1 (one step
+      // short of order[0] = (startW,-1), reached at 100%)
+      order.push({ w: startW + 1, d: exitD });
+      for (let d = exitD - 1; d >= -1; d -= 1) order.push({ w: startW + 1, d });
     }
   }
+  if (order === null) order = boustrophedonFallback(weeks, days);
 
   const N = order.length;
   // Keep a ~constant cells/sec pace regardless of grid size: instead of a
