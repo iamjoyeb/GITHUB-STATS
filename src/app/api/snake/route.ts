@@ -20,8 +20,8 @@ export async function GET(request: NextRequest) {
 
   // seconds per full lap of the snake
   const speed = clamp(parseInt(search.get('speed') ?? '15', 10) || 15, 6, 60);
-  // how much to scale the whole card down/up (default 0.8)
-  const scale = clamp(parseFloat(search.get('scale') ?? '') || 0.8, 0.3, 1.5);
+  // how much to scale the whole card down/up (default 1 = natural size)
+  const scale = clamp(parseFloat(search.get('scale') ?? '') || 1, 0.3, 1.5);
 
   try {
     const grid = await cached(`snake:${username}`, CACHE_TTL, () => fetchSnakeGrid(username));

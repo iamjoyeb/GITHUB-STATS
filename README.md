@@ -146,10 +146,10 @@ animates in a plain `<img>` tag and inside GitHub READMEs.
 | `username` | —       | **required**                                 |
 | `theme`    | `dark`  | `dark` or `light`                            |
 | `speed`    | `15`    | seconds for one full lap (6–60)              |
-| `scale`    | `0.8`   | whole-card scale (0.3–1.5; 1 = full size)    |
+| `scale`    | `1`     | whole-card scale (0.3–1.5; <1 shrinks)        |
 
 ```
-https://your-app.vercel.app/api/snake?username=octocat&theme=dark&speed=20&scale=0.8
+https://your-app.vercel.app/api/snake?username=octocat&theme=dark&speed=20
 ```
 
 ---
@@ -167,12 +167,12 @@ https://your-app.vercel.app/api/snake?username=octocat&theme=dark&speed=20&scale
 <img width="440" src="https://your-app.vercel.app/api/streak?username=octocat&theme=dark" />
 <img width="760" src="https://your-app.vercel.app/api/activity-graph?username=octocat&theme=dark&days=90" />
 <img width="900" src="https://your-app.vercel.app/api/trophy?username=octocat&theme=dark&column=6" />
-<img width="540" src="https://your-app.vercel.app/api/snake?username=octocat&theme=dark&speed=20&scale=0.8" />
+<img width="813" src="https://your-app.vercel.app/api/snake?username=octocat&theme=dark" />
 ```
 
 (Widths above are each card's actual design width: stats 470, top-langs 380,
 streak 440, activity-graph 760, trophy 900 at `column=6` (PAD*2 + cols*132 +
-(cols-1)*12), snake 540 at the default `scale=0.8`.)
+(cols-1)*12), snake ~813 at the default `scale=1` (month/day labels widen it).)
 
 ---
 
