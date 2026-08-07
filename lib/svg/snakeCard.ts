@@ -3,13 +3,13 @@
  *
  * Pure CSS keyframes (no SMIL). The head performs a FULL-COVERAGE serpentine
  * (boustrophedon / "lawnmower") sweep of the contribution grid, starting at
- * the RIGHTMOST (NEWEST) week: it drops in above the top-right, sweeps DOWN
- * the first column, steps left, sweeps UP the previous column, steps left,
- * sweeps DOWN, and so on — alternating direction per column — until every
- * cell has been visited, then returns above the grid to the start cell,
- * looping seamlessly. Because the path visits every cell, every contribution
- * cell flips to the "eaten" color exactly when the head reaches it at a
- * uniform one-cell-per-step pace.
+ * the LEFTMOST (OLDEST) week: it drops in above the top-left, sweeps DOWN
+ * column 0, steps right, sweeps UP column 1, steps right, sweeps DOWN
+ * column 2, and so on — alternating direction per column — until every cell
+ * has been visited at the right edge, then returns above the grid to the
+ * start cell on the LEFT, looping seamlessly. Because the path visits every
+ * cell, every contribution cell flips to the "eaten" color exactly when the
+ * head reaches it at a uniform, relaxed one-cell-per-step pace.
  *
  * STATIC LAYOUT: the grid under the snake mirrors GitHub's native profile
  * contribution calendar — roughly square ~11px cells with ~3px gaps, a row of
@@ -23,8 +23,8 @@
  * sweep covers every one of those weeks, so the whole year gets eaten.
  *
  * GROWTH: each lap the snake starts with exactly 4 base segments (head + 3
- * body blocks, parked in a row above the rightmost column (row -1, trailing
- * off to the left, with zero extra CSS) and grows by exactly 2 segments for
+ * body blocks, parked at (0..3,-1) above the top-left corner (trailing to the
+ * right, with zero extra CSS) and grows by exactly 2 segments for
  * every contributing cell the head passes (empty cells add nothing), capped at
  * MAX_LEN total segments (16). Each grown segment is hidden (opacity 0) until
  * its birth cell in the lap, fades in over a short window, then trails k cells
@@ -69,11 +69,11 @@ const DAYS_W = 34; // left gutter that holds the "Mon/Wed/Fri" weekday labels
 const SNAKE_SCALE = 1;
 /** Baseline snake pace (path steps per second). The old loop path over a full
  * 52-53 week grid was ~260 steps and the default speed=15s lap, i.e. ~17.3
- * cells/s — tuned down ~25% to ~13 cells/s so the full-coverage sweep reads as
- * relaxed instead of fast-forward. The lap is derived from N against this
- * constant, so the same cells/sec holds for any grid size; the `speed` query
- * param stays a multiplier on that base pace. */
-const REFERENCE_STEPS_PER_SEC = 260 / 20;
+ * cells/s. The full-coverage sweep is deliberately kept SLOW (~10.8 cells/s)
+ * so it reads as a relaxed crawl rather than fast-forward. The lap is derived
+ * from N against this constant, so the same cells/sec holds for any grid size;
+ * the `speed` query param stays a multiplier on that base pace. */
+const REFERENCE_STEPS_PER_SEC = 260 / 24;
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const WEEKDAYS = [
@@ -209,43 +209,44 @@ export function renderSnakeCard(opts: SnakeCardOptions): string {
       `<text x="${ox - 8}" y="${oy + d * PITCH + CELL / 2 + 3}" text-anchor="end" font-size="10" fill="${theme.subtext}">${label}</text>`
   ).join('');
 
-  // ---- visit order: the snake's path, FULL-COVERAGE serpentine sweep (RIGHT-to-LEFT) ----
+  // ---- visit order: the snake's path, FULL-COVERAGE serpentine sweep (LEFT-to-RIGHT) ----
   // The classic Platane/snk loop traced only a decorative top-row / right-edge
   // zigzag / bottom-row / middle-detour path, so most interior cells (Mon-Fri
   // across most columns) were never on it and kept their static color forever.
   // This build replaces it with a boustrophedon (lawnmower) sweep that visits
-  // EVERY cell, starting at the RIGHT edge (the NEWEST week): drop in above
-  // the top-right (row -1), sweep DOWN the first column, step left, sweep UP
-  // the previous column, step left, sweep DOWN, … alternating direction, back
-  // to the OLDEST (leftmost) week, then return to the start above the grid
-  // along off-grid row -1, so the loop closes with a seamless slide (order[0]
-  // = (weeks-1,-1) is reached at exactly 100%, no hold). Works for any grid
-  // width down to a single column.
-  const order: { w: number; d: number }[] = [{ w: weeks - 1, d: -1 }];
+  // EVERY cell, starting at the LEFT edge (the OLDEST week): drop in above the
+  // top-left (row -1), sweep DOWN column 0, step right, sweep UP column 1,
+  // step right, sweep DOWN column 2, … alternating direction, all the way to
+  // the NEWEST (rightmost) week, then return to the start above the grid along
+  // off-grid row -1, so the loop closes with a seamless slide: the head only
+  // comes back to the LEFT side at exactly 100% of the lap (order[0] = (0,-1),
+  // no hold) — it starts on the left and stops on the left after one full
+  // round. Works for any grid width down to a single column.
+  const order: { w: number; d: number }[] = [{ w: 0, d: -1 }];
   {
     const runs: Run[] = [
-      { x: weeks - 1, y: -1, dx: 0, dy: 1, n: 1 }, // drop in above the rightmost (newest) column
+      { x: 0, y: -1, dx: 0, dy: 1, n: 1 }, // drop in above the leftmost (oldest) column
     ];
-    for (let i = 0; i < weeks; i += 1) {
-      const c = weeks - 1 - i; // visit columns newest → oldest (right → left)
-      const down = i % 2 === 0; // alternate sweep direction per column
+    for (let c = 0; c < weeks; c += 1) {
+      const down = c % 2 === 0; // even columns sweep down, odd columns sweep up
       runs.push({ x: c, y: down ? 0 : 6, dx: 0, dy: down ? 1 : -1, n: 6 }); // sweep the column
-      if (i < weeks - 1) {
-        runs.push({ x: c, y: down ? 6 : 0, dx: -1, dy: 0, n: 1 }); // step left
+      if (c < weeks - 1) {
+        runs.push({ x: c, y: down ? 6 : 0, dx: 1, dy: 0, n: 1 }); // step right
       }
     }
-    // return to the start (top-right) across off-grid row -1. If the sweep
-    // ended at the bottom-left (odd weeks), leave out through column -1 first.
+    // return to the start (top-left) across off-grid row -1: climb out past the
+    // right edge of the grid, then head left along row -1 to (1,-1) — one step
+    // short of the start cell (0,-1), reached at exactly 100% (no hold).
     if (weeks % 2 === 0) {
-      // sweep ended at (0,0) (last column swept up)
-      runs.push({ x: 0, y: 0, dx: 0, dy: -1, n: 1 }); // up to (0,-1)
-      runs.push({ x: 0, y: -1, dx: 1, dy: 0, n: weeks - 2 }); // right on row -1 to (weeks-2,-1)
+      // sweep ended at (weeks-1,0) (last column swept up)
+      runs.push({ x: weeks - 1, y: 0, dx: 1, dy: 0, n: 1 }); // to (weeks,0)
+      runs.push({ x: weeks, y: 0, dx: 0, dy: -1, n: 1 }); // up to (weeks,-1)
     } else {
-      // sweep ended at (0,6) (last column swept down) — go out to column -1
-      runs.push({ x: 0, y: 6, dx: -1, dy: 0, n: 1 }); // left to (-1,6)
-      runs.push({ x: -1, y: 6, dx: 0, dy: -1, n: 7 }); // climb to (-1,-1)
-      runs.push({ x: -1, y: -1, dx: 1, dy: 0, n: weeks - 1 }); // right on row -1 to (weeks-2,-1)
+      // sweep ended at (weeks-1,6) (last column swept down)
+      runs.push({ x: weeks - 1, y: 6, dx: 1, dy: 0, n: 1 }); // to (weeks,6)
+      runs.push({ x: weeks, y: 6, dx: 0, dy: -1, n: 7 }); // climb to (weeks,-1)
     }
+    runs.push({ x: weeks, y: -1, dx: -1, dy: 0, n: weeks - 1 }); // left on row -1 to (1,-1)
     for (const r of runs) {
       for (let j = 1; j <= r.n; j += 1) {
         order.push({ w: r.x + r.dx * j, d: r.y + r.dy * j });
