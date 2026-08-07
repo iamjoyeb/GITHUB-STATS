@@ -16,11 +16,11 @@
  * footer with "Learn how we count contributions" on the left and a
  * "Less … More" legend on the right.
  *
- * WIDTH-ADAPTIVE: the snake path is generated for the VISIBLE grid width (see
- * the auto-trim note in renderSnakeCard). For the full 52-week grid it is
- * byte-identical to the classic snk path above; narrower cropped grids get the
- * same shape shrunk to fit, and very narrow ones (< 11 columns) fall back to a
- * simple full-perimeter loop so the snake never leaves the visible columns.
+ * FULL-YEAR: the grid is always the full 52-53 week contribution window
+ * (empty leading months included, matching GitHub's native calendar), so the
+ * 52-week snake path below is byte-identical to the classic snk path. (The
+ * renderer still guards very narrow grids with a full-perimeter fallback, but
+ * that codepath is never exercised now that the year is never cropped.)
  *
  * GROWTH: each lap the snake starts with exactly 4 base segments (head + 3
  * body blocks, parked at the classic snk start pose (0..3,-1) above the
@@ -118,20 +118,12 @@ export function renderSnakeCard(opts: SnakeCardOptions): string {
     return svgDocument(460, 150, content, `${username}'s contribution snake`);
   }
 
-  // ---- auto-trim (why it exists) ----
-  // A fresh or reactivated account renders a full ~52-week grid where only the
-  // last few columns have any contributions — real data is squeezed into a
-  // sliver while dozens of empty weeks dominate the card (and it reads as
-  // "shrinking" as the year fills up). When the leading weeks are entirely
-  // empty we crop them away and rescale the snake's path to the visible width,
-  // with a floor of 8 columns so the card never looks too short. Dense,
-  // year-round users are unaffected — the crop only kicks in for a leading run
-  // that is 100% empty.
-  const MIN_WEEKS = 8;
-  const firstActiveWeek = allWeeks.findIndex((w) => w.some((d) => d.count > 0));
-  const startWeek =
-    firstActiveWeek > 0 ? Math.max(0, Math.min(firstActiveWeek, allWeeksCount - MIN_WEEKS)) : 0;
-  const visible = startWeek > 0 ? allWeeks.slice(startWeek) : allWeeks;
+  // Always render the FULL year — matching GitHub's native contribution
+  // calendar exactly (empty leading months included, the real activity shown
+  // as a cluster wherever it falls). No auto-cropping: the snake path and card
+  // width are derived from the full 52-53 week grid, which is exactly the
+  // width the classic snk path was designed for.
+  const visible = allWeeks;
 
   const weeks = visible.length;
   const days = visible[0]?.length ?? 7;
@@ -139,7 +131,41 @@ export function renderSnakeCard(opts: SnakeCardOptions): string {
   const gridH = days * PITCH - GAP;
   const ox = PAD + DAYS_W; // left edge of the grid (past the weekday labels)
   const oy = PAD + HEADER_H + MONTH_H; // top edge of the grid (below the month labels)
-  const width = ox + gridW + PAD;
+
+  // plotted date span shown in the header (the full year window)
+  const lastWeek = visible[visible.length - 1];
+  const firstIso = visible[0]?.[0]?.date ?? '';
+  const lastIso = lastWeek?.[lastWeek.length - 1]?.date ?? '';
+  const spanDays = firstIso && lastIso
+    ? Math.round((Date.parse(lastIso) - Date.parse(firstIso)) / 86_400_000) + 1
+    : weeks * 7;
+
+  // ---- width safety net ----
+  // The header title (top-left) and "Last N days · n total" (top-right), and
+  // the footer "Learn how we count contributions" (bottom-left) vs the
+  // "Less … More" legend (bottom-right) are fixed-width strings that could
+  // collide on a narrow card. Estimate each rendered width (chars * fontSize
+  // * 0.6 is a good approximation for this sans font) and bump the card width
+  // up if the grid-derived width would leave them too little room.
+  const lessW = 24; // "Less" label width
+  const moreW = 26; // "More" label width
+  const lblGap = 6; // px between a label and the squares
+  const sqGap = 2; // px between legend squares
+  const legendCount = LEVEL_COLORS[theme.id].length;
+  const squaresW = legendCount * CELL + (legendCount - 1) * sqGap;
+  const legendW = lessW + lblGap + squaresW + lblGap + moreW;
+  const textW = (s: string, fs: number) => s.length * fs * 0.6;
+  const headerLeft = textW(`${username}'s Contributions`, 17);
+  const headerRight = textW(`Last ${spanDays} days · ${formatNumber(grid.totalContributions)} total`, 12);
+  const footerLeftW = textW('Learn how we count contributions', 11);
+  const gap = 40; // min whitespace between the left and right text in a row
+
+  let width = ox + gridW + PAD; // grid-derived width
+  // header: title starts at ox, right text is right-aligned to width - PAD
+  width = Math.max(width, ox + headerLeft + gap + headerRight + PAD);
+  // footer: left text starts at PAD, legend is right-aligned to width - PAD
+  width = Math.max(width, PAD + footerLeftW + gap + legendW + PAD);
+
   const footY = oy + gridH + 26; // footer baseline
   const height = footY + PAD - 4;
   const xOf = (w: number) => ox + w * PITCH;
@@ -382,12 +408,6 @@ export function renderSnakeCard(opts: SnakeCardOptions): string {
   // ---- footer: "Learn how we count contributions" (left) + "Less … More" legend (right) ----
   const footerLeft = `<text x="${PAD}" y="${footY}" font-size="11" fill="${theme.subtext}">Learn how we count contributions</text>`;
   const legendRight = width - PAD;
-  const moreW = 26;
-  const lessW = 24;
-  const lblGap = 6;
-  const sqGap = 2;
-  const count = LEVEL_COLORS[theme.id].length;
-  const squaresW = count * CELL + (count - 1) * sqGap;
   const moreX = legendRight - moreW;
   const sqX = moreX - lblGap - squaresW;
   const lessX = sqX - lblGap - lessW;
@@ -401,14 +421,6 @@ export function renderSnakeCard(opts: SnakeCardOptions): string {
     `<text x="${lessX}" y="${footY}" font-size="11" fill="${theme.subtext}">Less</text>` +
     legendRect +
     `<text x="${moreX}" y="${footY}" font-size="11" fill="${theme.subtext}">More</text>`;
-
-  // plotted date span for the header (the cropped window, not the full year)
-  const lastWeek = visible[visible.length - 1];
-  const firstIso = visible[0]?.[0]?.date ?? '';
-  const lastIso = lastWeek?.[lastWeek.length - 1]?.date ?? '';
-  const spanDays = firstIso && lastIso
-    ? Math.round((Date.parse(lastIso) - Date.parse(firstIso)) / 86_400_000) + 1
-    : weeks * 7;
 
   const content = `
     ${cardFrame(theme, outW, outH)}
