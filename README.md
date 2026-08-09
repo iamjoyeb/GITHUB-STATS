@@ -1,3 +1,4 @@
+
 # GitHub Stats SVG
 
 Self-hosted GitHub profile statistics served as **dynamically generated SVG images** from a
